@@ -4,6 +4,8 @@
 実装 [`server-ts/src/db/schema.ts`](../server-ts/src/db/schema.ts) は本章に従う（食い違えば本章が正しい）。
 ドメイン定義は [01](./01-domain.md)、書き込み規則は [04](./04-voting.md)、集計は [05](./05-analysis.md) を参照。
 
+> Postgres 18 へ移す設計は [10](./10-postgres.md)（未着手）。表名・型・制約が変わるので、移行本体の PR で本章を書き換える。
+
 ---
 
 ## 1. テーブル一覧

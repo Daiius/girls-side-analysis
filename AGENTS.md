@@ -41,6 +41,7 @@ GS シリーズファン向けの「推し投票・組み合わせ分析」Web �
 | [prd/07-api.md](./prd/07-api.md) | API 契約（エンドポイント・認証レイヤ・RPC 型共有） |
 | [prd/08-frontend.md](./prd/08-frontend.md) | ページ / ISR とキャッシュ / UI / SEO・a11y |
 | [prd/09-roadmap.md](./prd/09-roadmap.md) | 着手する不備 / 次の機能追加 / 将来案 / 決着済みの論点 |
+| [prd/10-postgres.md](./prd/10-postgres.md) | MySQL → Postgres 18 への移行の設計（未着手。移行本体の PR は**切り替えまでマージしない**） |
 | [prd/appendix-characters.md](./prd/appendix-characters.md) | 付録 A: キャラクター一覧（名簿の原典）と変更手順 |
 
 > **PRD が原典**。実装（`schema.ts` / `app.ts` / `charactersMaster.ts` など）は PRD に従う。

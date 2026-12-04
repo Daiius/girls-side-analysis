@@ -32,7 +32,7 @@
 | 領域 | 採用 | 備考 |
 |---|---|---|
 | 言語 | TypeScript（ESM） | 両パッケージとも `"type": "module"` |
-| DB | **MySQL 8.4** | |
+| DB | **MySQL 8.4** | Postgres 18 へ移す予定（[10](./10-postgres.md)。未着手） |
 | ORM | **Drizzle ORM 1.0.0-rc.3** | `drizzle-kit` も同 rc に **exact pin**（catalog 外） |
 | API | **Hono 4 + @hono/node-server** | `hono/client` の `hc` で型付き RPC |
 | 入力検証 | **zod v4**（`zod/v4` サブパス）+ `@hono/zod-validator` | |
