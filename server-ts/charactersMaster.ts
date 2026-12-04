@@ -29,7 +29,7 @@ export const charactersMaster: {
   { name: '益田義人',   series: 1, sort: 11, reading: 'ますだよしひと' },
   { name: '有沢志穂',   series: 1, sort: 12, reading: 'ありさわしほ' },
   { name: '須藤瑞希',   series: 1, sort: 13, reading: 'すどうみずき' },
-  { name: '藤井奈津美', series: 1, sort: 14, reading: 'ふじいなつみ' },
+  { name: '藤井奈津実', series: 1, sort: 14, reading: 'ふじいなつみ' },
   { name: '紺野珠美',   series: 1, sort: 15, reading: 'こんのたまみ' },
   { name: '尽',         series: 1, sort: 16, reading: 'つくし' },
   { name: '花椿吾郎',   series: 1, sort: 17, reading: 'はなつばきごろう' },
