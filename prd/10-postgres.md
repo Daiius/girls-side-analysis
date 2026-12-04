@@ -149,7 +149,7 @@
 | `src/db/index.ts` | node-postgres の `Pool`（上限を明示。§2.1）。接続は `PG_*`（§2.2） |
 | `src/index.ts` | 停止のときに閉じるプール（`client.end()` は Promise を返すので包みが要らなくなる。[02](./02-architecture.md) §6.5） |
 | `src/lib/auth.ts` | `provider: 'pg'`、`user` の `modelName: 'users'` |
-| `src/lib/aggregate.ts` | 生 SQL の表名。**`SELECT ${targetDate}, …` に `::date` を付ける**（INSERT … SELECT の選択リストに置いた型の無い引数は text と推論され、`date` の列に入れると型エラーになる）。引数の型を `NodePgDatabase` に |
+| `src/lib/aggregate.ts` | 生 SQL の表名。**`SELECT ${targetDate}, …` に `::date` を付ける**（INSERT … SELECT の選択リストに置いた型の無い引数は text と推論され、`date` の列に入れると型エラーになる）。引数の型を `NodePgDatabase` に。直列化は §5.1 |
 | `src/lib/users.ts` | `onDuplicateKeyUpdate` + `values()` → `onConflictDoUpdate`（`target` は PK、`set` は `excluded.status`）。直列化は §5.1 |
 | `src/lib/votes.ts` | `alias` の import 元。直列化は §5.1 |
 | `migrate.ts` | `drizzle-orm/node-postgres/migrator`、管理ロールで繋ぐ |
