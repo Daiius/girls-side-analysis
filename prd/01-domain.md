@@ -15,7 +15,7 @@
     花椿家（吾郎・姫子・カレン・みちる・ひかる）、
     公式サイトのキャラ一覧に載らない人物（GS1・GS3 のバーのマスター **益田義人**）も含む。
 - **名簿の原典は [付録 A: キャラクター一覧](./appendix-characters.md)**。
-  実装（`charactersMaster.ts` / seed / `backfill_readings` マイグレーション）は付録に従う。
+  実装（`charactersMaster.ts` / seed）は付録に従う。
   追加・改名の手順も付録に記す。
 
 ### 1.1 キャラクターの識別と表示

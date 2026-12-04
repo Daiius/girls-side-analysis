@@ -41,7 +41,7 @@ GS シリーズファン向けの「推し投票・組み合わせ分析」Web �
 | [prd/07-api.md](./prd/07-api.md) | API 契約（エンドポイント・認証レイヤ・RPC 型共有） |
 | [prd/08-frontend.md](./prd/08-frontend.md) | ページ / ISR とキャッシュ / UI / SEO・a11y |
 | [prd/09-roadmap.md](./prd/09-roadmap.md) | 着手する不備 / 次の機能追加 / 将来案 / 決着済みの論点 |
-| [prd/10-postgres.md](./prd/10-postgres.md) | MySQL → Postgres 18 への移行の設計（未着手。移行本体の PR は**切り替えまでマージしない**） |
+| [prd/10-postgres.md](./prd/10-postgres.md) | MySQL → Postgres 18 への移行の設計・切り替えの手順・状態 |
 | [prd/appendix-characters.md](./prd/appendix-characters.md) | 付録 A: キャラクター一覧（名簿の原典）と変更手順 |
 
 > **PRD が原典**。実装（`schema.ts` / `app.ts` / `charactersMaster.ts` など）は PRD に従う。
@@ -51,25 +51,26 @@ GS シリーズファン向けの「推し投票・組み合わせ分析」Web �
 ## 構成（pnpm monorepo）
 
 - `next/` — Next.js フロントエンド（App Router / React / chart.js / dnd-kit / better-auth）
-- `server-ts/` — API サーバ（Hono + Drizzle ORM + MySQL、node-cron で定期集計）。`next` は Hono RPC で `@daiius/girls-side-analysis-server-ts/client` を型付き import する
-- `server-rs/` — Rust（axum + sea-orm）製サーバ。pnpm workspace / 開発用 compose には含まれない別実装
+- `server-ts/` — API サーバ（Hono + Drizzle ORM + Postgres、node-cron で定期集計）。`next` は Hono RPC で `@daiius/girls-side-analysis-server-ts/client` を型付き import する
+- `server-rs/` — Rust（axum + sea-orm）製サーバ。pnpm workspace / 開発用 compose には含まれない別実装（凍結。DB は MySQL 版のまま）
 - 共通依存は `pnpm-workspace.yaml` の `catalog:` で一元管理（各 `package.json` は `catalog:` を参照）
 
 ## 開発
 
 ルートの `package.json` scripts は docker compose 経由で動く。基本はルートから操作する:
 
-- `pnpm dev` — `docker compose up --watch --build` で全サービス起動＋ソース同期（next:3000 / server-ts:4000。**MySQL はホストに publish しない**）
+- `pnpm dev` — `docker compose up --watch --build` で全サービス起動＋ソース同期（next:3000 / server-ts:4000。**DB はホストに publish しない**）
 - `pnpm stop` / `pnpm down`
-- `pnpm db:push` — dev/CI 用に `drizzle-kit push` でスキーマ強制同期（履歴を残さない使い捨て DB 向け）
-- `pnpm db:migrate` — バージョン管理マイグレーション（`server-ts/drizzle/*`）を適用
+- `pnpm db:provision` — DATABASE とロール（管理ロール・server ロール）を用意する（superuser。冪等。`--check` で現状表示のみ）。dev の初回は `db:provision` → `db:migrate` → `db:seed`
+- `pnpm db:push` — dev 用に `drizzle-kit push` でスキーマ強制同期（履歴を残さない使い捨て DB 向け。テストと本番は使わない）
+- `pnpm db:migrate` — バージョン管理マイグレーション（`server-ts/drizzle/*`）を管理ロールで適用
 - `pnpm db:seed` — テストデータ投入
-- `pnpm test` — server-ts の vitest を実行（実 MySQL に対する統合テスト）
+- `pnpm test` — server-ts の vitest を実行（実 Postgres に対する統合テスト。本番と同じ provision・migrator で `<DB>_test` を作り、server ロールで動く）
 - `pnpm lint` — biome（リンターのみ）。設定は `biome.jsonc`
 - `pnpm typecheck` — 両パッケージの `tsc --noEmit`（next 側は `next typegen` を伴う）
 
 CI（`.github/workflows/ci.yml`）は **lint / typecheck / test の 3 ジョブ**を PR と main への push で回す。
-MySQL は GitHub Actions の `services: mysql:8.4` で立てる（compose ファイルは増やしていない）。
+Postgres は GitHub Actions の `services: postgres:18-alpine` で立てる（compose ファイルは増やしていない）。
 構成の根拠は [prd/02-architecture.md](./prd/02-architecture.md) §6.2。
 
 個別パッケージ内では `pnpm <script>`（next: `dev`/`build`/`start`、server-ts: `dev`/`build`/`test`/`db:*` など）。
@@ -77,11 +78,14 @@ MySQL は GitHub Actions の `services: mysql:8.4` で立てる（compose ファ
 ## 前提・規約
 
 - パッケージマネージャは pnpm 固定（`packageManager` 参照）。npm/yarn は使わない
-- DB は MySQL 8.4。スキーマは `server-ts/src/db/schema.ts`（Drizzle）
-  - 本番マイグレーションは drizzle-kit の generate/migrate 方式（`server-ts/drizzle/` にバージョン管理、`db:generate` で生成）。**適用は本番イメージに同梱した `migrate.js` を使い捨てコンテナで実行する**（`docker run --rm --network <DB に届く network> --env-file <env> <image> migrate.js`。**`--network` を落とすと DB のホスト名を解決できない**。[prd/02](./prd/02-architecture.md) §6.3）。既存 DB を初めて管理下に載せる時は一度だけ `db:baseline <世代名>` で適用済み登録する（**どこまで記録するかの既定は無い。DB の実スキーマを見てから指定する**）
+- DB は Postgres 18（2026-12 に MySQL 8.4 から移した。[prd/10](./prd/10-postgres.md)）。スキーマは `server-ts/src/db/schema.ts`（Drizzle。表名は小文字の snake_case）
+  - ロールは 2 つ: **管理ロール**（DDL。`migrate.js` だけ）と **server ロール**（DML のみ。常駐の server）。env は `PG_*`（[prd/07](./prd/07-api.md) §5）。**superuser と管理ロールの資格情報は常駐の server の env に置かない**
+  - 本番マイグレーションは drizzle-kit の generate/migrate 方式（`server-ts/drizzle/` にバージョン管理、`db:generate` で生成）。**適用は本番イメージに同梱した `migrate.js` を使い捨てコンテナで実行する**（`docker run --rm --network <DB に届く network> --env-file <env> <image> migrate.js`。**`--network` を落とすと DB のホスト名を解決できない**。[prd/02](./prd/02-architecture.md) §6.3）
   - ⚠️ `drizzle/<name>/` は `snapshot.json` と `migration.sql` の**両方をコミットする**。SQL が無いフォルダを migrator は黙って読み飛ばし、「何も流さずに成功」する（[prd/03](./prd/03-data-model.md) §5.1）
-  - dev/CI の使い捨て DB は従来どおり `db:push`（強制同期）でよい
-  - 歴史的経緯で手書き SQL の `server-ts/migrations/001_*.sql` が残る（generate 導入前の本番適用済み分。参照用）
+  - 新しい表を足しても GRANT は要らない（default privileges。[prd/03](./prd/03-data-model.md) §5.2）。ただし DDL は必ず管理ロールで流す
+  - 同じユーザー・同じ日付の DELETE + INSERT は **advisory lock で直列化する**（`server-ts/src/lib/locks.ts`。Postgres には gap lock が無い。[prd/10](./prd/10-postgres.md) §5.1）。書き込みの口を足すときは同じロックを取る
+  - ⚠️ node-postgres は `count(*)` などの bigint を**文字列で返す**。`sql` の断片で集計を取るときは `.mapWith(Number)` を通す
+  - dev の使い捨て DB は `db:push`（強制同期）でもよい。テストと本番は migrator で当てる
 - サプライチェーン対策で `minimumReleaseAge`（公開 3 日未満の新バージョンは不採用）を設定済み。lockfile は尊重する
 - Lint は **biome のリンターのみ**（`biome.jsonc`）。**フォーマッタと assist は意図的に無効**にしてある
   - 既存コードの整形方針が next（セミコロンあり）と server-ts（なし）で揃っておらず、

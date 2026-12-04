@@ -10,7 +10,7 @@
 - **pnpm monorepo**（`pnpm-workspace.yaml` の packages は `next` と `server-ts` のみ）。
 - **フロント（`next`）と API（`server-ts`）は別々の環境にデプロイされ、別オリジンで動く。**
   これが CORS・cookie ドメイン共有・API キー配置の設計を規定する（[06](./06-auth-and-privacy.md) §3）。
-  DB は API と同じ環境の MySQL 8.4。
+  DB は API と同じ環境の Postgres 18（所有者の VPS の Postgres に、別の DATABASE・別のロールで同居。[10](./10-postgres.md) §2）。
 - `next` は `server-ts` を **Hono RPC の型として import** する。API の形が変われば型エラーで即座に検出される。
 
 ```
@@ -20,9 +20,9 @@
 │  App Router  │   + cookie 転送    │  ├ better-auth handler   │
 │  ISR / SSR   │ ←── JSON ────────  │  └ node-cron 00:01 JST   │
 └──────────────┘                   └──────────┬───────────────┘
-        ▲                                     │ Drizzle (mysql2)
+        ▲                                     │ Drizzle (node-postgres)
         │ ブラウザは /api/auth/* のみ           ▼
-        │ API サーバへ直接（cross-origin）  MySQL 8.4
+        │ API サーバへ直接（cross-origin）  Postgres 18
 ```
 
 > デプロイ先の具体名・ドメイン・接続情報は**公開リポジトリに書かない**（§6）。
@@ -32,7 +32,7 @@
 | 領域 | 採用 | 備考 |
 |---|---|---|
 | 言語 | TypeScript（ESM） | 両パッケージとも `"type": "module"` |
-| DB | **MySQL 8.4** | Postgres 18 へ移す予定（[10](./10-postgres.md)。未着手） |
+| DB | **Postgres 18** | 2026-12 に MySQL 8.4 から移した（[10](./10-postgres.md)） |
 | ORM | **Drizzle ORM 1.0.0-rc.3** | `drizzle-kit` も同 rc に **exact pin**（catalog 外） |
 | API | **Hono 4 + @hono/node-server** | `hono/client` の `hc` で型付き RPC |
 | 入力検証 | **zod v4**（`zod/v4` サブパス）+ `@hono/zod-validator` | |
@@ -43,7 +43,7 @@
 | D&D | **dnd-kit** | 推しの順位付け |
 | 日時 | **luxon** | TZ は常に `Asia/Tokyo` を明示 |
 | バッチ | **node-cron 4**（in-process） | 型同梱のため `@types/node-cron` 不要 |
-| テスト | **Vitest 4**（server-ts のみ） | 実 MySQL に対する統合テスト（[05](./05-analysis.md) §7） |
+| テスト | **Vitest 4**（server-ts のみ） | 実 Postgres に対する統合テスト（[05](./05-analysis.md) §7） |
 | パッケージ管理 | **pnpm 12**（workspace + catalog） | `packageManager` で固定。npm/yarn は使わない |
 | 開発環境 | **docker compose watch** | bind mount を使わない |
 | Lint | **Biome 2**（**リンターのみ**。フォーマッタは無効） | 設定は `biome.jsonc`。§6.1 |
@@ -74,9 +74,10 @@ server-rs/   # Rust(axum + sea-orm) の別実装。workspace / compose の外（
 
 - `compose.yaml` が `nextjs`（:3000）/ `server`（:4000 → コンテナ内 3000）/ `database` を起動。
   - このほかに `lint` サービスがあるが、`profiles: ['tools']` 付きで `up` では起動しない（§6.1）。
-  - **`database` はホストに publish しない。** compose ネットワーク内で `database:3306` に届けば十分で、
+  - **`database`（`postgres:18-alpine`）はホストに publish しない。** compose ネットワーク内で `database:5432` に届けば十分で、
     `pnpm db:*` もすべて `docker compose exec server` 経由で動く。覗きたいときは
-    `docker compose exec database mysql`、または gitignore 済みの `compose.override.yaml` で一時的に publish する。
+    `docker compose exec database psql -U postgres -d <DB>`、または gitignore 済みの `compose.override.yaml` で一時的に publish する。
+  - env は `server-ts/.env.development`（雛形は `server-ts/.env.development.example`）。`server` と `database` の両方が読む。
 - **`nextjs` と `server` は同一イメージ `girls-side-analysis-dev` を共有**する（`Dockerfile.dev`）。
   両サービスに同じ `build` を書くのは、`pnpm-lock.yaml` 変更時の watch `rebuild` を**両方で効かせる**ため
   （`image` 共有だけだと server 側の rebuild が発火しない）。ビルド実体は片方のキャッシュヒットで済む。
@@ -84,7 +85,9 @@ server-rs/   # Rust(axum + sea-orm) の別実装。workspace / compose の外（
   - `nextjs`: `./next` と **`./server-ts` も** sync（RPC 型を import するため）。
   - `server`: `./server-ts` を sync のみ（`tsx watch` が自前で再起動するので `sync+restart` は不要）。
   - `pnpm-lock.yaml` の変更でのみ `rebuild`。
-- 開発 DB は named volume（`db-data`）で永続化。スキーマ反映と seed は one-shot サービスではなく明示コマンドで行う。
+- 開発 DB は named volume（`pg-data`）で永続化。DATABASE とロールの用意・スキーマ反映・seed は one-shot サービスではなく明示コマンドで行う。
+  初回は `pnpm db:provision` → `pnpm db:migrate` → `pnpm db:seed` の順。
+  - MySQL の頃の volume（`db-data`）は、データ移行の練習の読み取り元として残してある（[10](./10-postgres.md) §8.1）。
 
 ### 4.1 コマンド（ルート `package.json`。すべて compose 経由）
 
@@ -92,13 +95,14 @@ server-rs/   # Rust(axum + sea-orm) の別実装。workspace / compose の外（
 |---|---|
 | `pnpm dev` | `docker compose up --watch --build`（**`docker compose watch` 単体は同期しかせずサービスを起動しない**） |
 | `pnpm stop` / `pnpm down` | compose stop / down |
-| `pnpm db:push` | `drizzle-kit push --force`（**dev/CI の使い捨て DB 専用**。履歴を残さない） |
-| `pnpm db:migrate` | `server-ts/drizzle/*` を順に適用（**本番はこちら**） |
+| `pnpm db:provision` | DATABASE とロールの用意（superuser。冪等。`--check` で現状を表示するだけ。本番も同じコード。[10](./10-postgres.md) §2.1） |
+| `pnpm db:push` | `drizzle-kit push --force`（**dev の使い捨て DB 専用**。履歴を残さない。テストと本番は使わない） |
+| `pnpm db:migrate` | `server-ts/drizzle/*` を順に適用（管理ロール。**本番とテストはこちら**） |
 | `pnpm db:seed` | `addTestData.ts`（キャラ 61 件 + 状態マスタ + テスト投票 + DailyOshiCount backfill） |
 | `pnpm test` | `docker compose exec server pnpm test`（Vitest） |
 | `pnpm lint` | Biome（**専用の `lint` サービス**を使い捨てで起動。ホストの作業ツリーを bind mount。§6.1） |
 
-個別パッケージ内では `pnpm <script>`（`server-ts`: `db:generate` / `db:baseline` / `db:backfill` / `build` など）。
+個別パッケージ内では `pnpm <script>`（`server-ts`: `db:generate` / `db:backfill` / `build` など）。
 
 ### 4.2 リモート dev 公開（`pnpm dev:remote`）
 
@@ -253,7 +257,7 @@ remote 差分は `.env.remote` に集約する（雛形 `.env.remote.example` �
 |---|---|
 | `lint` | `pnpm exec biome lint --error-on-warnings .`（§6.1） |
 | `typecheck` | `pnpm -r typecheck` |
-| `test` | `server-ts` で `pnpm test`（vitest）。MySQL は `services: mysql:8.4` |
+| `test` | `server-ts` で `pnpm test`（vitest）。Postgres は `services: postgres:18-alpine` |
 
 - **typecheck スクリプトは各パッケージが持つ**。`server-ts` は `tsc --noEmit` のみ、
   `next` は **`next typegen && tsc --noEmit`**。
@@ -263,27 +267,29 @@ remote 差分は `.env.remote` に集約する（雛形 `.env.remote.example` �
     （`next.config.ts` は `API_URL` 未設定でも成立する）。
   - `pnpm -r` は**ワークスペースのルートを含まない**ので、CI では `next` と `server-ts` の
     2 つだけが走る。ルートの `pnpm typecheck` は docker compose 経由の開発者向けで、CI では使わない。
-- **`test` ジョブは実 MySQL に対する統合テスト**（[09](./09-roadmap.md) §2.5）。
-  - **compose ファイルは増やさない**。GitHub Actions の `services:` で `mysql:8.4` を立て、
-    runner の `127.0.0.1:3306` に publish する。`DB_HOST=127.0.0.1` で `server-ts` の vitest を直接動かす。
-  - `test/globalSetup.ts` は**無改造**で通る（root で `<MYSQL_DATABASE>_test` を作り直し、
-    アプリユーザに GRANT して `drizzle-kit push` + seed を流す構造がそのまま活きる）。
+- **`test` ジョブは実 Postgres に対する統合テスト**（[09](./09-roadmap.md) §2.5）。
+  - **compose ファイルは増やさない**。GitHub Actions の `services:` で `postgres:18-alpine` を立て、
+    runner の `127.0.0.1:5432` に publish する。`PG_HOST=127.0.0.1` で `server-ts` の vitest を直接動かす。
+  - `test/globalSetup.ts` は superuser で `<PG_DATABASE>_test` とロールを**本番と同じ provision** で用意し、
+    管理ロールでマイグレーション（push ではなく本番に流す SQL）、server ロールで seed を流す（[05](./05-analysis.md) §7）。
   - service の資格情報は **runner 内からしか到達できない使い捨て DB のもの**で、実環境とは無関係。
     秘匿対象ではないので workflow に直書きする。
-  - healthcheck は TCP が開いただけでは通さず、**root で実際に認証が通ること**を条件にする
-    （`mysqladmin ping -h 127.0.0.1 -uroot -p...`）。mysqld は初期化中にも一時的に起動するため。
+  - healthcheck は `pg_isready`。
   - `TZ: Asia/Tokyo` を job と service の両方に置く。runner の既定は UTC で、開発（`compose.yaml`）と
     実行環境が変わるのを避けるため。⚠️ ただし**「日の定義」をこれに依存させてはいけない**。
     コード側は luxon の `setZone('Asia/Tokyo')` で明示している（[01](./01-domain.md) §5）。
 
 ### 6.3 マイグレーションは本番イメージに同梱する
 
-**`Dockerfile.server.prod` は API サーバ本体（`index.js`）に加えて、`migrate.js` と `drizzle/` を持つ。**
-マイグレーションは**使い捨てコンテナとして明示的に実行する**。
+**`Dockerfile.server.prod` は API サーバ本体（`index.js`）に加えて、`migrate.js`・`provision.js`・`drizzle/` を持つ。**
+マイグレーションは**使い捨てコンテナとして明示的に実行する**（管理ロールの env で）。
 
 ```
 docker run --rm --network <DB に届く network> --env-file <env> <image> migrate.js
 ```
+
+- `provision.js` は DATABASE とロールの用意（[10](./10-postgres.md) §2.1）。**superuser の資格情報で**、所有者が同じ形で流す。
+  superuser と管理ロールの資格情報は、この使い捨ての実行にだけ渡し、**常駐の server の env には置かない**。
 
 | 決定 | 理由 |
 |---|---|
@@ -292,7 +298,7 @@ docker run --rm --network <DB に届く network> --env-file <env> <image> migrat
 | **seed は同梱しない** | `addTestData.ts` は開発用（[09](./09-roadmap.md) §2.5）。本番に要らない |
 
 - ⚠️ **`--network` は必須**。素の `docker run` は Docker 既定の bridge network に入るため、
-  `DB_HOST` が別 network 上の名前（compose のサービス名など）だと**解決できずに失敗する**。
+  `PG_HOST` が別 network 上の名前（compose のサービス名など）だと**解決できずに失敗する**。
   DB を publish しないのだから、**migrate 側が DB と同じ private network に参加する**のが前提になる。
   dev の compose 環境なら `--network girls-side-analysis-network`。
 - ⚠️ このイメージは **distroless（`ENTRYPOINT` が node）** なので、渡すのは**スクリプトのパスだけ**。
@@ -300,7 +306,7 @@ docker run --rm --network <DB に届く network> --env-file <env> <image> migrat
 - ⚠️ **`drizzle/*/migration.sql` はバンドルに含まれない**（migrator が実行時に fs で読む）。
   Dockerfile で別途 COPY する。忘れても build は通り、**流しても「何も起きずに成功」する**（[03](./03-data-model.md) §5.1）。
 - `migrate.js` は **cwd 相対で `./drizzle` を読む**ので `WORKDIR /app` に置く。
-- これにより **DB へ「外から届く」ことを前提にしない**。`server-ts/src/db/index.ts` の `DB_PORT` は
+- これにより **DB へ「外から届く」ことを前提にしない**。`PG_PORT` は
   ローカル検証用の逃げ道として残すが、本番の通常運用では使わない。
 
 ### 6.4 server-ts は main に入ると本番に出る（タグの追従）
@@ -370,3 +376,4 @@ docker run --rm --network <DB に届く network> --env-file <env> <image> migrat
   **投票・分析・集計は未実装**。最終更新は 2025-07-30 で、2026-05 の 3 テーブル再設計を反映していない。
 - **pnpm workspace にも `compose.yaml` にも含まれない**。CI もテストも通っていない。
 - **稼働系は `server-ts` である**。仕様の原典はこの PRD であり、`server-ts` がそれを実装する。
+- DB は **MySQL 版のまま**。Postgres への移行（[10](./10-postgres.md)）には追随しない（凍結なので、動かす前提を持たない）。

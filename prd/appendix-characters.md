@@ -1,7 +1,8 @@
 # 付録 A. キャラクター一覧（原典）
 
 **このリストが登場人物データの原典である。** 実装（[`server-ts/charactersMaster.ts`](../server-ts/charactersMaster.ts)、
-seed、`backfill_readings` マイグレーション）は本表に従う。両者が食い違った場合、本表が正しい。
+seed）は本表に従う。両者が食い違った場合、本表が正しい。
+（MySQL の頃は `backfill_readings` マイグレーションも読みを持っていた。Postgres への移行で消え、本番のマスタはデータ移行で運んだ。[10](./10-postgres.md)）
 
 収録の基準・列の意味は [01-domain.md](./01-domain.md) §1 を参照。
 
@@ -116,7 +117,7 @@ seed、`backfill_readings` マイグレーション）は本表に従う。両�
 1. **本表を先に更新する**（原典）。読みは出典に当たって確認する。
 2. `server-ts/charactersMaster.ts` を本表に一致させる。
 3. `pnpm db:generate` でマイグレーションを作り、`pnpm db:migrate` で適用する。
-   - 既存 DB へのキャラ追加は INSERT、改名は `Characters.name` の UPDATE
+   - 既存 DB へのキャラ追加は INSERT、改名は `characters.name` の UPDATE
      （FK が `ON UPDATE CASCADE` なので投票データは追随する）。
    - キャラの**削除はできない**（FK が `ON DELETE RESTRICT`）。投票された履歴を壊さないための意図的な制約。
 4. GS5 を足す場合は、プレイ状態の書き込みが series をハードコードしていないか確認する（[04](./04-voting.md) §3.1）。

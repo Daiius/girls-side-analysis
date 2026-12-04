@@ -139,17 +139,20 @@ GROUP BY l1.character_name, l2.character_name
 - 定義とコメント以外に参照がない（2026-07-10 時点）。将来の過去日 ad-hoc 分析のための残置。
 - **テストは削除する**（§7.1）。デッドコードのテストは実装を守っていない。
 
-## 7. テスト（実 MySQL に対する統合テスト）
+## 7. テスト（実 Postgres に対する統合テスト）
 
-実装: `server-ts/src/lib/{votes,users,aggregate,validation}.test.ts`（Vitest）。
+実装: `server-ts/src/lib/{votes,users,aggregate,validation,postgres}.test.ts`（Vitest）。
 
-- **これらは単体テストではなく統合テストである。** 正しさが SQL（self-join / CTE / `ON DUPLICATE KEY UPDATE`）に
+- **これらは単体テストではなく統合テストである。** 正しさが SQL（self-join / CTE / `ON CONFLICT` / advisory lock）に
   宿っているため、DB をモックすると「モックが返した値を返した」ことしか確認できない。
-  **実 DB は SUT ではなく環境**である。sqlite で代替すると方言差（CTE・upsert・`CONVERT_TZ`）で偽の安心を買う。
-- `test/globalSetup.ts` が `<MYSQL_DATABASE>_test` を DROP → CREATE → GRANT し、
-  `drizzle-kit push` + `addTestData.ts`（seed）を流す。teardown で DROP。`fileParallelism: false`。
+  **実 DB は SUT ではなく環境**である。sqlite や pglite で代替すると方言差（CTE・upsert・ロック）で偽の安心を買う。
+- `test/globalSetup.ts` が superuser で `<PG_DATABASE>_test` を DROP → **本番と同じ provision**（DATABASE・ロール・権限）し、
+  **管理ロールで `drizzle/` のマイグレーション**（push ではなく本番に流す SQL）、**server ロールで `addTestData.ts`（seed）**を流す。
+  テスト本体も server ロール（DML のみ）で動くので、権限の付け忘れもここで落ちる。teardown で DROP。`fileParallelism: false`。
 - 実行はローカルでは**コンテナ内**（`pnpm test` = `docker compose exec server pnpm test`）。
-  CI は GitHub Actions の `services: mysql:8.4` に対して直接動かす（[09](./09-roadmap.md) §2.5）。
+  CI は GitHub Actions の `services: postgres:18-alpine` に対して直接動かす（[09](./09-roadmap.md) §2.5）。
+- `postgres.test.ts` は Postgres へ移して新しく守ることになった性質（advisory lock による直列化・意味の制約・型の往復。
+  [10](./10-postgres.md) §5・§4.2）を確かめる。
 - 時刻依存（`getTimelineData`）は `vi.setSystemTime('2024-01-05T12:00:00+09:00')` で固定する。
 
 ### 7.1 テストの作り替え（2026-07-10 決定 → 2026-08-04 実施）
@@ -159,11 +162,11 @@ snapshot を全廃し、**仕様を語るテスト 15 件**に作り替えた。
 
 - **削除した**: `getVotesRelatedToOshi` × 3（本番から呼ばれない）、`getLatestVotes` × 3 /
   `getLatestUserState` × 2 / `getUserStatesMaster`（seed した行がそのまま返るだけ ＝ ORM の疎通確認）。
-- **現在の内訳（2026-08-05 時点・37 件）**: 決定性（§4）2 件 / 投票の書き込み（[04](./04-voting.md) §2）4 件 /
+- **内訳（2026-08-05 時点・37 件。その後の追加は各ファイルを見る）**: 決定性（§4）2 件 / 投票の書き込み（[04](./04-voting.md) §2）4 件 /
   時系列の合成（§3）4 件 / as-of 集計（§2）3 件 / プレイ状態（[04](./04-voting.md) §3）6 件 /
   入力検証（[04](./04-voting.md) §4）18 件。
   - 入力検証のうち **zod スキーマの検証は DB を使わない**が、マスタ照合（`findUnknown*`）は
-    実 MySQL に対して回すため、同じファイルに置いている。
+    実 DB に対して回すため、同じファイルに置いている。
 - **テスト名はドメインの言葉で書く**（「PK 衝突しない」ではなく「同じ日に 2 回申告したら、後の内容が採用される」）。
 - **arrange はテスト内で組む**（seed 非依存）。各テストが専用 `twitterID` と
   **seed が使わないキャラ**でデータを作り、assert し、後始末する。
@@ -174,10 +177,15 @@ snapshot を全廃し、**仕様を語るテスト 15 件**に作り替えた。
 
 #### ⚠️ 決定性のテストは「同票の 2 人」の選び方で無力になる
 
-タイブレークを外す変異を当てて確認したところ、**MySQL は概ね名前順（GROUP BY / PK の順）で返す**。
+タイブレークを外す変異を当てて確認したところ、**MySQL は概ね名前順（GROUP BY / PK の順）で返した**（Postgres でも同じ組で落ちることを 2026-12-04 に確認）。
 そのため**公式順と名前順が一致する組**（例: 三原色 と 白羽大地）で同票を作ると、
 `ORDER BY` のタイブレークを削除してもテストが通ってしまう。
 **両者が食い違う組**（`天之橋一鶴`: series 1 / `佐伯瑛`: series 2。名前順では佐伯瑛が先）を使うこと。
+
+- ⚠️ **Postgres では「自分の投票一覧（同じ level の並び）」のテストがこの検出力を持たない**（2026-12-04 に変異で確認）。
+  タイブレークを外しても、結合の出力が `characters` の物理的な並び（seed が公式順に入れた順）に従い、
+  同じ level の行がたまたま公式順で出てくる。テストの側からは崩せないので、仕様の記述として残し、
+  決定性の検出は「同票のキャラは公式順で並ぶ」（共起ランキング）のテストに頼る。
 
 #### 📌 30 日窓を決めているのは SQL ではない
 
