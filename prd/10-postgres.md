@@ -1,7 +1,7 @@
 # 10. Postgres への移行
 
 本章は、DB を MySQL 8.4 から **Postgres 18** へ移す設計を定める。
-**状態**（2026-12-04）: 移行本体（§9 の 2）を実装済み・**未マージ**（切り替えでマージする。§7）。データ移行エントリ（§9 の 3）は未着手。本番は MySQL のまま。
+**状態**（2026-12-04）: 移行本体（§9 の 2）を実装済み・**未マージ**（切り替えでマージする。§7）。データ移行エントリ（§9 の 3）も実装済み・**未マージ**で、dev で練習を済ませた（§6.5）。本番は MySQL のまま。
 ほかの章（[02](./02-architecture.md)・[03](./03-data-model.md) など）は、移行本体の PR で**移行後の現状**に書き換えてある（その PR がマージされるまで、main の上の章は MySQL の現状を書く）。
 
 所有者の別のプロジェクト（seseraki）で、同じ構成（drizzle-orm 1.0.0-rc.3・better-auth・node-postgres・Postgres 18）を一度移している。
@@ -218,7 +218,7 @@ VPS の上で MySQL から読み、Postgres へ書く。そのイメージだけ
 
 | 扱い | 表 |
 |---|---|
-| **移す** | `characters`・`user_states_master`・`votes`・`latest_votes`・`daily_oshi_count`・`user_states`・`users`・`account`・`session`（**期限の切れていない行だけ**） |
+| **移す** | `characters`・`user_states_master`・`votes`・`latest_votes`・`daily_oshi_count`・`user_states`・`users`・`account`・`session`（**期限の切れていない行だけ**。基準の時刻は移行の開始時に 1 回だけ決め、件数と行の読み取りで同じ値を使う。別々の「今」で読むと、その間に期限が来た行で件数がずれる） |
 | **移さない** | `verification`（OAuth の往復の途中の状態だけ） |
 
 - `session` を移すのは、**利用者全員がログインし直しにならないようにするため**（seseraki は利用者が所有者 1 人だったので移さなかった。ここは公開のサイト）
@@ -241,6 +241,24 @@ VPS の上で MySQL から読み、Postgres へ書く。そのイメージだけ
 - **違反は違反した行で止まらず全件を列挙する**（表・行の PK・制約名・SQLSTATE）。まとめて INSERT し、失敗した束だけ SAVEPOINT まで戻して 1 行ずつ入れ直す
 - 書き込みの後（COMMIT の前）に**表ごとの件数を MySQL と照合する**。違反か不一致があれば apply でも ROLLBACK して非 0 で終わる
 - 練習は dev で行う（dev の MySQL → dev の Postgres）。本番のデータでも、切り替えの前に dry-run を流して違反が無いことを確かめる（§7.1）
+- 🔒 違反の一覧が行を示すのは PK だけ。`users`・`account`・`session` は Postgres のエラーの `detail`（`Key (token)=(…)` のように**値そのもの**を含む）も出さない（トークン・メールアドレスを端末やログに残さない）
+- ⚠ MySQL の照合順序（`utf8mb4_0900_ai_ci`）は大文字小文字・かなの違いなどを同一視するので、FK を満たしていた行が Postgres（バイト列で比べる）では満たさないことがありうる。その行は FK の違反として列挙される
+
+### 6.5 実装と練習（2026-12-04）
+
+- 実装: エントリは `server-ts/migrate-from-mysql.ts`（本番イメージでは `/app/migrate-from-mysql.js`）。
+  本体は `server-ts/src/mysql-migration/`（`plan.ts` 何をどの順に・`convert.ts` 値の変換・`mysql-source.ts` 読み取り・`write.ts` 書き込みと検査）。
+  列と型は Postgres の schema から導き、MySQL の表名だけを `plan.ts` に持つ。schema の表がどれも「移す」か「移さない」に入っていることをテストで確かめる
+- テスト: `convert.test.ts`（変換）と `write.test.ts`（実 Postgres。行を注入し、管理ロールのトランザクションの中で流して ROLLBACK する）
+- dev の練習の手順（旧 MySQL は profile `mysql` の `database-mysql`。MySQL の頃の volume `db-data` を読む）:
+  1. `docker compose --profile mysql up -d database-mysql`
+  2. 練習用の空の DATABASE を用意する: `docker compose exec -e PG_DATABASE=gsa_rehearsal server pnpm db:provision`、続けて同じ `-e` で `pnpm db:migrate`
+  3. `docker compose exec -e PG_DATABASE=gsa_rehearsal -e MYSQL_HOST=database-mysql server pnpm db:migrate-from-mysql`（dry-run）。`-e MIGRATE_APPLY=1` で COMMIT
+- ✅ 練習の結果（dev のデータ。9 表・計 267 行。`session` は全行が期限切れで 0 行）:
+  - dry-run・apply とも違反 0 件・件数一致。2 回目は「空ではない」で何も書かずに止まった
+  - 認証の表の日時が MySQL（セッションを UTC に固定して読んだ値）とミリ秒まで一致した（9 時間のずれが無い）
+  - 移した `daily_oshi_count`（MySQL が集計した 39 日分）を Postgres の集計の SQL で全日付について再計算し、行が完全に一致した
+  - 本番イメージに同梱した `provision.js` → `migrate.js` → `migrate-from-mysql.js` の順でも同じ結果になった
 
 ## 7. 切り替え
 
@@ -278,7 +296,7 @@ VPS の上で MySQL から読み、Postgres へ書く。そのイメージだけ
 ### 8.1 dev
 
 - compose の `database` を Postgres 18（`postgres:18-alpine`・volume `pg-data`）にした。初回は `pnpm db:provision` → `pnpm db:migrate` → `pnpm db:seed`（§2.1）
-- MySQL の頃の volume（`db-data`）は消さずに残してある。データ移行の練習（§9 の 3）の間だけ、旧 MySQL を `database-mysql`（その volume・server は使わない）として並べる。後片付け（§9 の 5）で外す
+- MySQL の頃の volume（`db-data`）は消さずに残してある。データ移行の練習（§9 の 3）の間だけ、旧 MySQL を `database-mysql`（その volume・server は使わない・profile `mysql` なので `pnpm dev` では起動しない）として並べた（§6.5）。後片付け（§9 の 5）で外す
 - dev のデータは**本番と同じ移行スクリプト**で dev の MySQL から移す（本番の練習を兼ねる）
 - DB をホストに publish しない、という今の方針（[02](./02-architecture.md) §4）は Postgres でも保つ
 
@@ -301,7 +319,7 @@ VPS の上で MySQL から読み、Postgres へ書く。そのイメージだけ
 
 1. **PRD**（本章と、関連する章・AGENTS.md の索引）— ✅ #120（2026-12-04 マージ）
 2. **移行本体**: schema・クエリ・直列化・dev の compose・CI・テスト・0000・不要になったスクリプトの削除。**切り替えまでマージしない**（§7）— 実装済み・未マージ
-3. **データ移行エントリ**（§6）。2 の上に積む。dev で練習する。**切り替えまでマージしない**
+3. **データ移行エントリ**（§6）。2 の上に積む。dev で練習する。**切り替えまでマージしない** — 実装済み・dev で練習済み・未マージ（§6.5）
 4. 本番の切り替え（§7。PR ではなく作業）。ここで 2 と 3 をマージする
 5. **後片付け**（切り替えの 1 週間後）: 移行エントリと MySQL のドライバ・dev の `database-mysql`・本番の env の `MYSQL_*` を外す。
    ほかの章（[02](./02-architecture.md)・[03](./03-data-model.md)・[04](./04-voting.md)・[05](./05-analysis.md)・[07](./07-api.md)）の MySQL の記述は 2 で書き換える

@@ -290,6 +290,7 @@ docker run --rm --network <DB に届く network> --env-file <env> <image> migrat
 
 - `provision.js` は DATABASE とロールの用意（[10](./10-postgres.md) §2.1）。**superuser の資格情報で**、所有者が同じ形で流す。
   superuser と管理ロールの資格情報は、この使い捨ての実行にだけ渡し、**常駐の server の env には置かない**。
+- `migrate-from-mysql.js` は MySQL → Postgres のデータ移行（[10](./10-postgres.md) §6。一度きり・既定 dry-run）。後片付け（§9 の 5）で外す。
 
 | 決定 | 理由 |
 |---|---|
