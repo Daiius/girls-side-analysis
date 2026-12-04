@@ -168,9 +168,12 @@ Postgres の既定の分離レベルは **READ COMMITTED**（InnoDB の既定は
 - **プレイ状態**（`insertUserStatesIfUpdated`）: 行が無いときの `FOR UPDATE` は何も掴まない（gap lock が無い）。
   `ON CONFLICT` があるので PK 違反にはならないが、デッドロックの判定（`ER_LOCK_DEADLOCK`）は Postgres では当たらない（SQLSTATE は `40P01`）
 - **日次の集計**（`aggregateOshiCountForDate`）: 同じ日付の行を DELETE してから INSERT … SELECT する、投票と同じ形。
-  夜間の cron・`POST /admin/aggregate-day`・`db:backfill` が同じ日付で同時に走ると、MySQL では後の側の DELETE が先の側の挿入行まで消して成功した。
-  Postgres では後の側の DELETE が先の側の新しい行を対象にしないので、INSERT が **PK 違反（23505）**で失敗する
-  （rollback されて先の側の結果が残るので安全側には倒れるが、挙動の変化になる）
+  夜間の cron・`POST /admin/aggregate-day`・`db:backfill` が同じ日付で同時に走ったときの振る舞いは、その日付の行が既にあるかで分かれる:
+  - MySQL: 行が既にあれば、後の側の DELETE が待ってから先の側の挿入行まで消して成功する。
+    まだ無ければ、両方の DELETE が取る gap lock が互いの INSERT を阻み、**デッドロック（1213）**で片方が失敗する
+  - Postgres: 行が既にあれば、後の側の DELETE は先の側が新しく入れた行を対象にせず、INSERT が **PK 違反（23505）**で失敗する。
+    まだ無いときも同じく、直列化が無ければ片方が失敗する
+  - 失敗した側は rollback されて先の側の結果が残るので、安全側には倒れる。ただ、再実行（行が既にある場合）の振る舞いが変わる
 
 🔒 **3 つとも、トランザクションの先頭で `pg_advisory_xact_lock` を取って直列化する。**
 
