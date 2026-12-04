@@ -48,7 +48,7 @@
 |---|---|---|
 | ~~F~~ | ~~`server-ts/src/lib/votes.ts` の `'use server'`~~ | ✅ **2026-08-05 完了**（C・D と同じ PR）。Hono では無意味だが、`next/` 側の同名ファイルでは**禁忌**（[04](./04-voting.md) §5）なので削除した |
 | ~~G~~ | ~~seed の `level` が 1 始まり~~ | ✅ **2026-08-04 完了**（E と同じ PR）。`addTestData.ts` を UI と同じ 0 始まりに揃えた |
-| H | `UserStates.twitter_id` だけ varchar(20) | varchar(32) に揃える。drizzle マイグレーション 1 本。**本番 ALTER の権限確認**が要る（[03](./03-data-model.md) §5.1） |
+| H | `UserStates.twitter_id` だけ varchar(20) | varchar(32) に揃える。**Postgres への移行で作り直す 0000 で一緒に直す**（[10](./10-postgres.md) §3.4。2026-12-04） |
 | I | `/[charaName]` の `dynamic = 'force-static'` | 指定しないと dynamic rendering に落ちる原因を特定し、コメントを推測から確定事実にする |
 
 ### 2.4 やらないと決めたこと
@@ -107,6 +107,15 @@
 - これらは **実 MySQL に対する統合テスト**である。PRD でもそう呼ぶ。
   正しさが SQL（self-join / CTE / `ON DUPLICATE KEY UPDATE`）に宿っている以上、DB をモックしても何も守れない。
   実 DB は **SUT ではなく環境**である。
+
+### 2.6 Postgres への移行（2026-12-04 決定）
+
+DB を MySQL 8.4 から Postgres 18 へ移す。設計は [10](./10-postgres.md)。
+
+- 本番は所有者の VPS の Postgres（seseraki と同じインスタンス）に、別の DATABASE・別のロールで同居する
+- 表名は小文字の snake_case にし、認証の表 `user` は `users` にする（[10](./10-postgres.md) §3.1）
+- 意味の制約（CHECK）を移行に含める。本番データの dry-run で満たすことを確かめてから確定する（[10](./10-postgres.md) §4.2）
+- main にマージすると本番に出るため、移行本体とデータ移行エントリは**切り替えの作業の中でマージする**（[10](./10-postgres.md) §7）
 
 ## 3. 次の機能追加（予定）
 
