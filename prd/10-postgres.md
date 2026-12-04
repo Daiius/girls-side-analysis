@@ -334,7 +334,7 @@ VPS の上で MySQL から読み、Postgres へ書く。そのイメージだけ
 2. **移行本体**: schema・クエリ・直列化・dev の compose・CI・テスト・0000・不要になったスクリプトの削除。**切り替えまでマージしない**（§7）— 実装済み・未マージ
 3. **データ移行エントリ**（§6）。2 の上に積む。dev で練習する。**切り替えまでマージしない** — 実装済み・dev で練習済み・未マージ（§6.5）
 4. 本番の切り替え（§7。PR ではなく作業）。ここで 2 と 3 をマージする
-5. **後片付け**（切り替えの 1 週間後）: 移行エントリ（`src/mysql-migration/` とそのテストを含む）と MySQL のドライバ・dev の `database-mysql`・本番の env の `MYSQL_*` を外す。§6.5・§8.2 のテストの記述も外す。
+5. **後片付け**（切り替えの 1 週間後）: 移行エントリ（`src/mysql-migration/` とそのテスト、build-push の `paths` の行を含む）と MySQL のドライバ・dev の `database-mysql`・本番の env の `MYSQL_*` を外す。§6.5・§8.2 のテストの記述も外す。
    ほかの章（[02](./02-architecture.md)・[03](./03-data-model.md)・[04](./04-voting.md)・[05](./05-analysis.md)・[07](./07-api.md)）の MySQL の記述は 2 で書き換える
 
 - `server-rs/` は凍結（[02](./02-architecture.md) §7）。MySQL 版のまま触らず、Postgres には追随しない（[02](./02-architecture.md) §7 に書いた）

@@ -323,7 +323,7 @@ docker run --rm --network <DB に届く network> --env-file <env> <image> migrat
   デプロイの仕組みの設計は、所有者の非公開のリポジトリにある。
 - ビルドが走るのは、`Dockerfile.server.prod` が読むものに触れた push だけ（workflow の `paths`）:
   根の `package.json` / `pnpm-lock.yaml` / `pnpm-workspace.yaml`・
-  `server-ts/{package.json,tsconfig.json,esbuild.config.ts,migrate.ts,provision.ts,Dockerfile.server.prod}`・
+  `server-ts/{package.json,tsconfig.json,esbuild.config.ts,migrate.ts,provision.ts,migrate-from-mysql.ts,Dockerfile.server.prod}`・
   `server-ts/src/**`・`server-ts/drizzle/**`・根の `.dockerignore`（ビルドの文脈に入るファイルを決める）・workflow 自身。
   文書・next・server-rs・server-ts のテストや開発用スクリプト（`test/`・`addTestData.ts` など）だけの変更では、本番は入れ替わらない。
   - `next/package.json` は Dockerfile が COPY するが入れていない（`--frozen-lockfile` のためだけ。依存を変えれば `pnpm-lock.yaml` が変わる）。
