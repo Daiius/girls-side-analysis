@@ -34,4 +34,11 @@ await Promise.all([
     entryPoints: ['./migrate.ts'],
     outfile: './dist/migrate.js',
   }),
+  // DATABASE とロールの用意（prd/10-postgres.md §2.1）。superuser の資格情報で、
+  // 所有者が使い捨てコンテナとして流す（冪等。--check で現状を表示するだけ）。
+  build({
+    ...common,
+    entryPoints: ['./provision.ts'],
+    outfile: './dist/provision.js',
+  }),
 ])

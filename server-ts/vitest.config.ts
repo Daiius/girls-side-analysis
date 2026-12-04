@@ -1,15 +1,15 @@
 import { defineConfig } from 'vitest/config'
 
-// 開発 DB を汚さないため、テストは別 database（`<MYSQL_DATABASE>_test`）に対して走らせる。
-// globalSetup で root 接続して作成・migrate・seed し、teardown で drop する。
-const testDatabase = `${process.env.MYSQL_DATABASE ?? 'app'}_test`
+// 開発 DB を汚さないため、テストは別 database（`<PG_DATABASE>_test`）に対して走らせる。
+// globalSetup が superuser で用意し、マイグレーションと seed を流して、teardown で drop する。
+const testDatabase = `${process.env.PG_DATABASE ?? 'app'}_test`
 
 export default defineConfig({
   test: {
-    // db シングルトン（src/db/index.ts）が import 時に読む MYSQL_DATABASE を
+    // db シングルトン（src/db/index.ts）が import 時に読む PG_DATABASE を
     // テスト DB に差し替える。
     env: {
-      MYSQL_DATABASE: testDatabase,
+      PG_DATABASE: testDatabase,
     },
     globalSetup: ['./test/globalSetup.ts'],
     include: ['src/**/*.test.ts'],
