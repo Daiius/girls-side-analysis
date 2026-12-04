@@ -127,32 +127,55 @@ services:
       - ./:/repo
 
   database:
-    image: mysql:8.4
+    # Postgres 18（prd/10-postgres.md）。公式イメージの superuser は POSTGRES_USER（既定 postgres）。
+    # アプリの DATABASE とロール（管理ロール・server ロール）は、初回に `pnpm db:provision` で作る
+    # （本番と同じ server-ts/provision.ts。冪等）。
+    image: postgres:18-alpine
     container_name: girls-side-analysis-database
     env_file:
       - ./server-ts/.env.development
-    # 開発 DB は named volume で永続化する。スキーマ反映/初期データ投入は
-    # one-shot サービスではなく `pnpm db:migrate` / `pnpm db:seed` で行う。
+    # ⚠️ Postgres 18 の公式イメージはデータを /var/lib/postgresql/18/docker に置く（親を mount する）。
+    # MySQL の頃の volume（db-data）は消さずに残してある（データ移行の練習の読み取り元。prd/10 §8.1）。
+    volumes:
+      - pg-data:/var/lib/postgresql
+    environment:
+      TZ: 'Asia/Tokyo'
+    # ⚠️ ホストへの publish は意図的に持たない。DB へは compose ネットワーク内
+    # （server から `database:5432`）だけで届けばよく、`pnpm db:*` も
+    # すべて `docker compose exec server` 経由で動く。
+    # 覗きたいときは、その場で `docker compose exec database psql -U postgres -d <DB>`
+    # を使うか、一時的に `compose.override.yaml`（gitignore 済み）で publish する。
+    healthcheck:
+      test: pg_isready -U postgres
+      interval: 5s
+      timeout: 20s
+      retries: 6
+      start_period: 5s
+
+  # MySQL → Postgres のデータ移行の練習の読み取り元（prd/10-postgres.md §8.1）。MySQL の頃の dev データ（db-data）を読む。
+  # server は使わない。`docker compose --profile mysql up -d database-mysql` で起こす（`pnpm dev` では起動しない）。
+  # ⚠️ 後片付けの PR（§9 の 5）で、volume（db-data）と一緒に外す。
+  database-mysql:
+    image: mysql:8.4
+    container_name: girls-side-analysis-database-mysql
+    profiles: [mysql]
+    env_file:
+      - ./server-ts/.env.development
     volumes:
       - db-data:/var/lib/mysql
     environment:
+      # MySQL の頃と同じ。TIMESTAMP がセッションの時刻帯で文字列になる罠（§6.3）を練習でも踏める形にしておく
       TZ: 'Asia/Tokyo'
-      LANG: 'ja_JP.UTF-8'
-    # ⚠️ ホストへの publish は意図的に持たない。DB へは compose ネットワーク内
-    # （nextjs / server から `database:3306`）だけで届けばよく、`pnpm db:*` も
-    # すべて `docker compose exec server` 経由で動く。
-    # GUI クライアント等で覗きたいときは、その場で `docker compose exec database mysql`
-    # を使うか、一時的に `compose.override.yaml`（gitignore 済み）で publish する。
-    cap_add:
-      - SYS_NICE
     healthcheck:
       test: mysql -u $$MYSQL_USER -p$$MYSQL_PASSWORD $$MYSQL_DATABASE -e "select 1;"
       interval: 5s
       timeout: 30s
-      retries: 4
+      retries: 6
       start_period: 5s
 
 volumes:
+  pg-data:
+  # MySQL の頃の dev データ。データ移行の練習（prd/10 §6）で読み取り元に使うまで残す
   db-data:
 
 networks:

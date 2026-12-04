@@ -1,8 +1,8 @@
 /**
  * キャラクターのマスタデータ。
  * - addTestData.ts（新規 DB への seed。reading 込みで投入）
- * から参照する。既存 DB への reading 後付けは drizzle マイグレーション
- * （drizzle/*_backfill_readings）が担当し、そちらも同じ読みを使う。
+ * から参照する。本番のマスタは MySQL からのデータ移行で運んだ（prd/10-postgres.md）。
+ * キャラを足す・改名するときは prd/appendix-characters.md の変更手順に従う。
  *
  * reading は検索用の読み仮名（ひらがな・姓名間の区切りなし）。
  * Wikipedia の各作品記事の表記で検証済み（2026-07 時点）。
@@ -29,7 +29,7 @@ export const charactersMaster: {
   { name: '益田義人',   series: 1, sort: 11, reading: 'ますだよしひと' },
   { name: '有沢志穂',   series: 1, sort: 12, reading: 'ありさわしほ' },
   { name: '須藤瑞希',   series: 1, sort: 13, reading: 'すどうみずき' },
-  { name: '藤井奈津美', series: 1, sort: 14, reading: 'ふじいなつみ' },
+  { name: '藤井奈津実', series: 1, sort: 14, reading: 'ふじいなつみ' },
   { name: '紺野珠美',   series: 1, sort: 15, reading: 'こんのたまみ' },
   { name: '尽',         series: 1, sort: 16, reading: 'つくし' },
   { name: '花椿吾郎',   series: 1, sort: 17, reading: 'はなつばきごろう' },

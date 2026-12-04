@@ -30,8 +30,8 @@
 ## アーキ概観
 
 - pnpm monorepo。`next/`（Next.js フロント）と `server-ts/`（Hono API + node-cron）の 2 パッケージ。**別オリジンにデプロイされる**。
-- MySQL 8.4 / Drizzle ORM 1.0 RC / Hono RPC（型を跨いで共有）/ better-auth（X OAuth のみ）。
-  DB は Postgres 18 へ移す予定（[10](./10-postgres.md)。未着手）。
+- Postgres 18 / Drizzle ORM 1.0 RC / Hono RPC（型を跨いで共有）/ better-auth（X OAuth のみ）。
+  DB は 2026-12 に MySQL 8.4 から移した（[10](./10-postgres.md)）。
 - `server-rs/`（axum + sea-orm）は **pnpm workspace にも compose にも含まれない別実装**。稼働系ではない（[02](./02-architecture.md) §7）。
 - 設計の柱: **「履歴（`Votes`）／現在状態（`LatestVotes`）／過去日集計（`DailyOshiCount`）」の 3 テーブル分離**。
   read 中心のワークロードに対し、毎 read で「最新投票」を再計算しない（[03](./03-data-model.md) §2）。
@@ -44,7 +44,7 @@
           │                                                                │
    revalidatePath                                                     Drizzle
    （on-demand ISR）                                                       ▼
-                                                                    MySQL 8.4
+                                                                    Postgres 18
                                                                          ▲
                                                      node-cron 00:01 JST │ DailyOshiCount 生成
 ```
@@ -62,7 +62,7 @@
 | [07-api.md](./07-api.md) | API 契約（エンドポイント・認証レイヤ・RPC 型共有） |
 | [08-frontend.md](./08-frontend.md) | ページ / ISR とキャッシュ / UI コンポーネント / SEO・a11y |
 | [09-roadmap.md](./09-roadmap.md) | 着手する不備 / 次の機能追加 / 将来案 / 決着済みの論点 |
-| [10-postgres.md](./10-postgres.md) | MySQL 8.4 → Postgres 18 への移行の設計（**未着手**。移行が済むまでほかの章は MySQL の現状を書く） |
+| [10-postgres.md](./10-postgres.md) | MySQL 8.4 → Postgres 18 への移行の設計・切り替えの手順・状態 |
 | [appendix-characters.md](./appendix-characters.md) | 付録 A: キャラクター一覧（**名簿の原典**）と変更手順 |
 
 ## この PRD の使い方（レビュー時）

@@ -9,7 +9,7 @@ import {
 } from './validation'
 
 // 投票 API の入力検証（prd/04-voting.md §4）。
-// 形の検証（zod）はスキーマ単体で、マスタ照合は実 MySQL に対して確かめる。
+// 形の検証（zod）はスキーマ単体で、マスタ照合は実 Postgres に対して確かめる。
 
 describe('推しの入力検証（prd/04-voting.md §4）', () => {
   const ok = { characterName: '葉月珪', level: 0 }

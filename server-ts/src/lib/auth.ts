@@ -32,9 +32,11 @@ export const auth = betterAuth({
   baseURL: frontendOrigin,
   secret: required('BETTER_AUTH_SECRET', process.env.BETTER_AUTH_SECRET),
 
+  // Postgres（prd/10-postgres.md）。表 `user` は予約語なので DB の上では `users`（§3.1）。
+  // schema のキーは better-auth のモデル名で、`user.modelName` で表の名前を伝える。
   database: drizzleAdapter(db, {
-    provider: 'mysql',
-    schema: { user, session, account, verification },
+    provider: 'pg',
+    schema: { users: user, session, account, verification },
   }),
 
   socialProviders: {
@@ -64,6 +66,7 @@ export const auth = betterAuth({
   // user.twitterId は Twitter user id を保持するカスタムカラム。
   // 既存の Votes.twitter_id / UserStates.twitter_id と紐づけるため。
   user: {
+    modelName: 'users',
     additionalFields: {
       twitterId: {
         type: 'string',

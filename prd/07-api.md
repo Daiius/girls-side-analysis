@@ -100,12 +100,18 @@
 | `BETTER_AUTH_SECRET` | ✅ | better-auth のシークレット |
 | `TWITTER_CLIENT_ID` / `TWITTER_CLIENT_SECRET` | ✅ | X OAuth |
 | `AUTH_COOKIE_DOMAIN` | — | 設定時のみ cookie を親ドメイン共有（本番） |
-| `DB_HOST` / `DB_PORT` | `DB_HOST` は実質必須 | MySQL 接続（port 既定 3306） |
-| `MYSQL_USER` / `MYSQL_PASSWORD` / `MYSQL_DATABASE` | ✅ | MySQL 接続 |
-| `MYSQL_ROOT_PASSWORD` | テスト時 | `<DB>_test` の作成・破棄 |
+| `PG_HOST` / `PG_PORT` / `PG_DATABASE` | ✅（未設定なら throw。port は既定 5432） | Postgres の接続先 |
+| `PG_USER` / `PG_PASSWORD` | ✅（throw） | **server ロール**（DML のみ。常駐の server と seed） |
+| `PG_POOL_MAX` | — | server のプールの上限（既定 5。同居先の `max_connections` を分け合う。[10](./10-postgres.md) §2.1） |
+| `PG_ADMIN_USER` / `PG_ADMIN_PASSWORD` | `migrate.js`・テスト | **管理ロール**（DDL）。🔒 常駐の server の env には置かない |
+| `PG_SUPERUSER` / `PG_SUPERUSER_PASSWORD` | `provision.js`・テスト | superuser（DATABASE とロールの用意だけ）。🔒 常駐の server の env には置かない。保守用の DATABASE は `PG_SUPERUSER_DATABASE`（既定 `postgres`） |
 | `TEST_TWITTER_ID` | — | seed のユーザー ID（テストでは `testID2` に上書きされる） |
 | `TZ` | 実質必須 | `Asia/Tokyo`（compose / 本番コンテナで設定。luxon と cron でも二重に明示） |
 
-値は環境変数として注入する。`.env*` は**すべて gitignore 対象でコミットしない**（[02](./02-architecture.md) §5）。
-⚠️ `.env.example` が用意されていないため、新しい環境を立てるときに**必要な変数を洗い出す手掛かりが上表しかない**。
-雛形の整備は将来の課題。
+値は環境変数として注入する。`.env*` は**すべて gitignore 対象でコミットしない**（雛形の `*.example` だけは追跡する）。
+dev の雛形は `server-ts/.env.development.example`。
+
+- 🔒 Postgres の変数は **`PG_*` で、MySQL の頃の `DB_HOST` / `MYSQL_*` と名前が衝突しない**（[10](./10-postgres.md) §2.2）。
+  切り替えの前後で本番の env に両方を並べておき、新旧どちらのイメージが動いても自分の変数を読めるようにするため。
+  `MYSQL_*` / `DB_HOST` は切り替えの 1 週間後の後片付けで外す。
+- libpq 標準の `PGHOST` などは使わない（node-postgres と psql が暗黙に読み、設定し忘れても別の値で繋がるため）。

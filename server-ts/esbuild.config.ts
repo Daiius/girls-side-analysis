@@ -34,4 +34,18 @@ await Promise.all([
     entryPoints: ['./migrate.ts'],
     outfile: './dist/migrate.js',
   }),
+  // DATABASE とロールの用意（prd/10-postgres.md §2.1）。superuser の資格情報で、
+  // 所有者が使い捨てコンテナとして流す（冪等。--check で現状を表示するだけ）。
+  build({
+    ...common,
+    entryPoints: ['./provision.ts'],
+    outfile: './dist/provision.js',
+  }),
+  // MySQL → Postgres のデータ移行（prd/10-postgres.md §6）。一度きり。既定 dry-run。
+  // ⚠ 後片付けの PR（§9 の 5）で外す。
+  build({
+    ...common,
+    entryPoints: ['./migrate-from-mysql.ts'],
+    outfile: './dist/migrate-from-mysql.js',
+  }),
 ])

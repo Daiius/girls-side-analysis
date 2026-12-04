@@ -1,7 +1,8 @@
 # 10. Postgres への移行
 
 本章は、DB を MySQL 8.4 から **Postgres 18** へ移す設計を定める。
-**状態: 設計のみ（未着手）**（2026-12-04）。移行が済むまで、ほかの章（[02](./02-architecture.md)・[03](./03-data-model.md) など）は MySQL の現状を書いている。
+**状態**（2026-12-04）: 移行本体（§9 の 2）を実装済み・**未マージ**（切り替えでマージする。§7）。データ移行エントリ（§9 の 3）も実装済み・**未マージ**で、dev で練習を済ませた（§6.5）。本番は MySQL のまま。
+ほかの章（[02](./02-architecture.md)・[03](./03-data-model.md) など）は、移行本体の PR で**移行後の現状**に書き換えてある（その PR がマージされるまで、main の上の章は MySQL の現状を書く）。
 
 所有者の別のプロジェクト（seseraki）で、同じ構成（drizzle-orm 1.0.0-rc.3・better-auth・node-postgres・Postgres 18）を一度移している。
 そこで確かめた事実と踏んだ罠を前提にする。ただし**このリポジトリの形に当てはまるかは、移行本体の実 DB テストで確かめ直す**（§8）。
@@ -42,11 +43,15 @@
 - **ロール名はインスタンス全体で共有される**ので、接頭辞を付けて seseraki のロールと分ける（例: `gsa_admin` / `gsa_server`。具体は所有者が決める）
 - 🔒 **`REVOKE CONNECT ON DATABASE … FROM PUBLIC`** を流し、自分のロールにだけ `CONNECT` を付ける。
   既定では全ロールがどの DATABASE にも接続できるので、付けないと seseraki のロールからこの DB に繋がる（逆も同じ）
-- DATABASE とロールの作成には superuser が要る。**冪等なスクリプト**（`--check` で現状を表示するだけ）をリポジトリに置き、
-  dev では compose の初期化で、本番では所有者が superuser で流す（seseraki の `scripts/postgres-init/` と同じ形）
+- DATABASE とロールの作成には superuser が要る。**冪等な TS のエントリ `provision`**（`server-ts/provision.ts`・本体は `src/db/provision.ts`。
+  `--check` で現状を表示するだけ）にし、**dev（`pnpm db:provision`）・テスト（`test/globalSetup.ts`）・本番（イメージ同梱の `provision.js`）で同じコードを通す**
+  - seseraki はシェルスクリプト（compose の初期化で流す）だった。ここでは TS にして、テストが本番と同じ権限の形（server ロールは DML だけ）で動くようにした
+  - 既にあるものは作り直さない。パスワードは env の値に合わせ直す。DATABASE の locale が違えば警告だけ出す（作り直しはデータを消すので人が判断する）
+  - 既にあるロールが superuser なら止まる（属性を付け直すと superuser を外してしまうため）
 - server ロールには表を作る権限を渡さない。管理ロールが今後作る表への DML 権限は **default privileges** で先に宣言する。
   これで [03](./03-data-model.md) §5.2 の「新しい表を足したら GRANT を忘れずに」（本番だけ errno 1142 で落ちる罠）が無くなる
-- **接続数**: インスタンスの `max_connections` を seseraki と分け合う。server のプールの上限を小さく明示する（node-postgres の既定は 10）。具体の値は所有者と決める
+- **接続数**: インスタンスの `max_connections` を seseraki と分け合う。server のプールの上限を小さく明示する（node-postgres の既定は 10）。
+  **既定 5、`PG_POOL_MAX` で変えられる**。本番の値と同居先の配分は所有者と決める
 - バックアップは同居先の仕組みにそのまま乗る（具体は所有者の非公開の文書）
 
 ### 2.2 環境変数
@@ -102,8 +107,11 @@
 ### 3.2 better-auth の ID
 
 - seseraki では **pg 方言の better-auth が `generateId: 'uuid'` の ID を JS 側で振らず、DB の既定値に任せた**（既定値が無いと user の作成が NOT NULL 違反で落ちた）。
-  このリポジトリは `generateId` を設定しておらず（既定は JS 側の乱数の文字列）、同じことが起きるかは未確認
-- **ID 列に `default gen_random_uuid()::text` を付けておく**（JS 側が振るなら使われないだけで害は無い）。ログインの往復を dev で確かめる
+  このリポジトリは `generateId` を設定していない
+- ✅ **確認済み（2026-12-04・dev）**: ログイン開始の口（`POST /api/auth/sign-in/social`）で better-auth が書いた `verification` の行の ID は
+  **32 文字のランダムな文字列**で、JS 側で振られていた。DB の既定値は使われていない
+- **ID 列の `default gen_random_uuid()::text` は付けたまま**にする（DB に任せる構成になったときの保険。使われなければ害は無い）
+- ⚠ X の OAuth の往復（`users`・`account`・`session` の作成）は dev では通せない（本物の X アカウントが要る）。切り替えの確認（§7.2 の 5）で通す
 
 ### 3.3 照合順序と locale
 
@@ -181,9 +189,12 @@ Postgres の既定の分離レベルは **READ COMMITTED**（InnoDB の既定は
 - **キー空間を用途で分ける**: 2 引数版（`pg_advisory_xact_lock(int, int)`）の第 1 引数を用途の番号にする。
   1 引数版に混ぜると、`twitter_id` のハッシュと日付のキーが衝突して無関係に待ち合うことがある。用途の番号はコードの 1 か所に定数で置く
 - トランザクションの終わりで自動的に外れる。行の有無に関係なく効くので、初回の申告でも直列化される
-- これで `users.ts` の `FOR UPDATE` と、デッドロックを最大 3 回まで流し直すループ（`isDeadlock`）は要らなくなる。消すか残すかは移行本体で決める
-  （残すなら判定を `40P01` に直し、[04](./04-voting.md) §3.1 の「`cause` を辿る」作法は保つ）
+- これで `users.ts` の `FOR UPDATE` と、デッドロックを最大 3 回まで流し直すループ（`isDeadlock`）は要らなくなる。
+  **どちらも消した**（1 つのトランザクションで取るロックは 1 つだけなので、デッドロックが起きる経路が無い）。「`cause` を辿る」作法は [04](./04-voting.md) §3.1 に残した
+- 実装は `server-ts/src/lib/locks.ts`（`lockForWrite`。用途の番号は `LockPurpose`。**値は変えない・使い回さない**）
 - ⚠ 直列化は**実 DB を 2 接続で並行に叩くテスト**で確かめる（集計は、同じ日付で 2 接続から並行に呼んで両方が成功し、行数が 1 回分と一致すること）（[04](./04-voting.md) §3.1 のとおり、並行のテストだけでは直っていなくても大半の実行で通る。ロックを外す変異を当てて落ちることを見る）
+  - ✅ 2026-12-04: 投票・集計（`postgres.test.ts`）とプレイ状態の lost update（`users.test.ts`）のテストを、それぞれ 10 周重ねる形にした。
+    `lockForWrite` を何もしない関数にする変異で、3 つとも 3 回中 3 回落ちることを確かめた（1 周だけだとプレイ状態のテストはロックが無くても通った）
 
 ### 5.2 集計の戻り値
 
@@ -207,7 +218,7 @@ VPS の上で MySQL から読み、Postgres へ書く。そのイメージだけ
 
 | 扱い | 表 |
 |---|---|
-| **移す** | `characters`・`user_states_master`・`votes`・`latest_votes`・`daily_oshi_count`・`user_states`・`users`・`account`・`session`（**期限の切れていない行だけ**） |
+| **移す** | `characters`・`user_states_master`・`votes`・`latest_votes`・`daily_oshi_count`・`user_states`・`users`・`account`・`session`（**期限の切れていない行だけ**。基準の時刻は移行の開始時に 1 回だけ決め、件数と行の読み取りで同じ値を使う。別々の「今」で読むと、その間に期限が来た行で件数がずれる） |
 | **移さない** | `verification`（OAuth の往復の途中の状態だけ） |
 
 - `session` を移すのは、**利用者全員がログインし直しにならないようにするため**（seseraki は利用者が所有者 1 人だったので移さなかった。ここは公開のサイト）
@@ -230,6 +241,24 @@ VPS の上で MySQL から読み、Postgres へ書く。そのイメージだけ
 - **違反は違反した行で止まらず全件を列挙する**（表・行の PK・制約名・SQLSTATE）。まとめて INSERT し、失敗した束だけ SAVEPOINT まで戻して 1 行ずつ入れ直す
 - 書き込みの後（COMMIT の前）に**表ごとの件数を MySQL と照合する**。違反か不一致があれば apply でも ROLLBACK して非 0 で終わる
 - 練習は dev で行う（dev の MySQL → dev の Postgres）。本番のデータでも、切り替えの前に dry-run を流して違反が無いことを確かめる（§7.1）
+- 🔒 違反の一覧が行を示すのは PK だけ。`users`・`account`・`session` は Postgres のエラーの `detail`（`Key (token)=(…)` のように**値そのもの**を含む）も出さない（トークン・メールアドレスを端末やログに残さない）
+- ⚠ MySQL の照合順序（`utf8mb4_0900_ai_ci`）は大文字小文字・かなの違いなどを同一視するので、FK を満たしていた行が Postgres（バイト列で比べる）では満たさないことがありうる。その行は FK の違反として列挙される
+
+### 6.5 実装と練習（2026-12-04）
+
+- 実装: エントリは `server-ts/migrate-from-mysql.ts`（本番イメージでは `/app/migrate-from-mysql.js`）。
+  本体は `server-ts/src/mysql-migration/`（`plan.ts` 何をどの順に・`convert.ts` 値の変換・`mysql-source.ts` 読み取り・`write.ts` 書き込みと検査）。
+  列と型は Postgres の schema から導き、MySQL の表名だけを `plan.ts` に持つ。schema の表がどれも「移す」か「移さない」に入っていることをテストで確かめる
+- テスト: `convert.test.ts`（変換）と `write.test.ts`（実 Postgres。行を注入し、管理ロールのトランザクションの中で流して ROLLBACK する）
+- dev の練習の手順（旧 MySQL は profile `mysql` の `database-mysql`。MySQL の頃の volume `db-data` を読む）:
+  1. `docker compose --profile mysql up -d database-mysql`
+  2. 練習用の空の DATABASE を用意する: `docker compose exec -e PG_DATABASE=gsa_rehearsal server pnpm db:provision`、続けて同じ `-e` で `pnpm db:migrate`
+  3. `docker compose exec -e PG_DATABASE=gsa_rehearsal -e MYSQL_HOST=database-mysql server pnpm db:migrate-from-mysql`（dry-run）。`-e MIGRATE_APPLY=1` で COMMIT
+- ✅ 練習の結果（dev のデータ。9 表・計 267 行。`session` は全行が期限切れで 0 行）:
+  - dry-run・apply とも違反 0 件・件数一致。2 回目は「空ではない」で何も書かずに止まった
+  - 認証の表の日時が MySQL（セッションを UTC に固定して読んだ値）とミリ秒まで一致した（9 時間のずれが無い）
+  - 移した `daily_oshi_count`（MySQL が集計した 39 日分）を Postgres の集計の SQL で全日付について再計算し、行が完全に一致した
+  - 本番イメージに同梱した `provision.js` → `migrate.js` → `migrate-from-mysql.js` の順でも同じ結果になった
 
 ## 7. 切り替え
 
@@ -262,12 +291,25 @@ VPS の上で MySQL から読み、Postgres へ書く。そのイメージだけ
 - 戻したあとにやり直すときは、Postgres の DATABASE を作り直して 7.1 の 2 から流す（§6.1 の「空でなければ中止」に当たるため）
 - **1 週間ほど普段どおり動いて問題がなければ、MySQL の DB を消す**（dump は手元に残す）
 
+### 7.4 本番での記録
+
+- **2026-12-05 事前（§7.1 の 1〜3）を実施**。枝のイメージで provision → 0000 → 試し実行の順に流した（server は止めていない）
+  - 管理ロールの資格情報は、常駐の server とは別の env に置いた（ほかのプロジェクトの管理ロールと同じ扱い。データ移行が済んだら `MYSQL_*` だけ外す）
+  - provision の superuser は、DB のコンテナの中からの接続に限った経路で流し、superuser のパスワードを env に置かなかった
+- **1 回目の試し実行で違反が出た**。根は 1 行だけで、残りはその連鎖（FK）だった:
+  - `characters` の GS1 の 14 番の `reading` が空（`characters_reading_check`）。名簿の原典が「藤井奈津美」と誤っていて、本番の DB（正しく「藤井奈津実」）の行に、
+    読みを後付けした MySQL のマイグレーション（`WHERE name = …`）が当たっていなかった。MySQL は 0 行の UPDATE を黙って成功させる
+  - そのキャラを指す `votes`・`latest_votes`・`daily_oshi_count` の行が FK の違反として連なった（意味の制約が、MySQL の頃から潜んでいた不整合を見つけた）
+  - 対処: 本番の MySQL の、その 1 行の `reading` だけを埋め（`reading = ''` を条件にした UPDATE）、名簿の原典と `charactersMaster.ts` を「奈津実」に直した（[付録 A](./appendix-characters.md)）
+  - ⚠ 違反が多いと、束を 1 行ずつ入れ直すため遅くなる（このときは約 25 分）。⚠ 一時コンテナを `--rm` で流すと、終わったときに出力が消える。名前を付けて流し、ログを読んでから消す
+- **2 回目の試し実行**: 違反 0 件・全表の件数一致。**所要 42 秒**（当日に書き込みを止める時間の目安）
+
 ## 8. dev とテスト
 
 ### 8.1 dev
 
-- compose の `database` を Postgres 18 にする。初回の起動でロールを作る初期化スクリプトを置く（§2.1）
-- データ移行の練習の間だけ、旧 MySQL を `database-mysql`（今の volume のまま・server は使わない）として並べる。後片付け（§9 の 5）で外す
+- compose の `database` を Postgres 18（`postgres:18-alpine`・volume `pg-data`）にした。初回は `pnpm db:provision` → `pnpm db:migrate` → `pnpm db:seed`（§2.1）
+- MySQL の頃の volume（`db-data`）は消さずに残してある。データ移行の練習（§9 の 3）の間だけ、旧 MySQL を `database-mysql`（その volume・server は使わない・profile `mysql` なので `pnpm dev` では起動しない）として並べた（§6.5）。後片付け（§9 の 5）で外す
 - dev のデータは**本番と同じ移行スクリプト**で dev の MySQL から移す（本番の練習を兼ねる）
 - DB をホストに publish しない、という今の方針（[02](./02-architecture.md) §4）は Postgres でも保つ
 
@@ -276,27 +318,39 @@ VPS の上で MySQL から読み、Postgres へ書く。そのイメージだけ
 - 統合テストは**実 Postgres**に対して回す（[05](./05-analysis.md) §7 の考え方は変えない。sqlite や pglite で代替しない）
 - CI は `services: postgres:18`。`test/globalSetup.ts` は superuser でテスト用の DATABASE を作り直し、
   **`drizzle-kit push` ではなく `migrate.js` と同じ migrator で 0000 を当てる**（本番に流す SQL そのものを検査するため）
-- 移行で足すテスト:
-  - 意味の制約（§4.2）が不正な値を弾くこと
+- テストは **server ロール**（DML のみ）で動く。provision も本番と同じコードを通すので、権限の付け忘れもテストで落ちる
+- 移行で足したテスト（`src/lib/postgres.test.ts`。✅ 2026-12-04）:
+  - 意味の制約（§4.2）が不正な値を弾くこと（SQLSTATE 23514）
   - 同じユーザーの同時書き込みと、同じ日付の同時集計が直列化されること（§5.1）
-  - データ移行の書き込み・違反の列挙・件数の照合（§6。MySQL 無しに行を注入する）
   - `date` が `'YYYY-MM-DD'` の文字列で往復すること・集計の戻り値が number であること（§3・§5.2）
-- ⚠ [05](./05-analysis.md) §7.1 の「決定性のテストは同票の 2 人の選び方で無力になる」は、Postgres の返す順序で選び直す必要があるかを確かめる
-  （タイブレークを外す変異を当てて落ちることを見る）
+- データ移行の書き込み・違反の列挙・件数の照合（§6。MySQL 無しに行を注入する）: `src/mysql-migration/write.test.ts`・`convert.test.ts`（✅ 2026-12-04。§6.5）
+- ✅ [05](./05-analysis.md) §7.1 の決定性のテスト（2026-12-04 に変異で確認）: 共起ランキングの同票のテストは、Postgres でもタイブレークを外すと落ちる。
+  ⚠ 「自分の投票一覧（同じ level の並び）」のテストは、Postgres ではタイブレークを外しても通る（結合の出力が `characters` の物理的な並び＝公式順に従うため）。
+  テストの側から崩せないので、限界として [05](./05-analysis.md) §7.1 とテストのコメントに書いた
 
 ## 9. PR の分け方
 
-1. **PRD**（本章と、関連する章・AGENTS.md の索引）
-2. **移行本体**: schema・クエリ・直列化・dev の compose・CI・テスト・0000・不要になったスクリプトの削除。**切り替えまでマージしない**（§7）
-3. **データ移行エントリ**（§6）。2 の上に積む。dev で練習する。**切り替えまでマージしない**
+1. **PRD**（本章と、関連する章・AGENTS.md の索引）— ✅ #120（2026-12-04 マージ）
+2. **移行本体**: schema・クエリ・直列化・dev の compose・CI・テスト・0000・不要になったスクリプトの削除。**切り替えまでマージしない**（§7）— 実装済み・未マージ
+3. **データ移行エントリ**（§6）。2 の上に積む。dev で練習する。**切り替えまでマージしない** — 実装済み・dev で練習済み・未マージ（§6.5）
 4. 本番の切り替え（§7。PR ではなく作業）。ここで 2 と 3 をマージする
-5. **後片付け**（切り替えの 1 週間後）: 移行エントリと MySQL のドライバ・dev の `database-mysql`・本番の env の `MYSQL_*` を外す。
+5. **後片付け**（切り替えの 1 週間後）: 移行エントリ（`src/mysql-migration/` とそのテスト、build-push の `paths` の行を含む）と MySQL のドライバ・dev の `database-mysql`・本番の env の `MYSQL_*` を外す。§6.5・§8.2 のテストの記述も外す。
    ほかの章（[02](./02-architecture.md)・[03](./03-data-model.md)・[04](./04-voting.md)・[05](./05-analysis.md)・[07](./07-api.md)）の MySQL の記述は 2 で書き換える
 
-- `server-rs/` は凍結（[02](./02-architecture.md) §7）。MySQL 版のまま触らず、Postgres には追随しない。2 の PR でその旨を [02](./02-architecture.md) §7 に書く
+- `server-rs/` は凍結（[02](./02-architecture.md) §7）。MySQL 版のまま触らず、Postgres には追随しない（[02](./02-architecture.md) §7 に書いた）
 
-## 10. 未決（移行本体で決める）
+## 10. 未決
 
-- server のプールの上限と、同居先の `max_connections` の配分（§2.1。所有者と決める）
-- `users.ts` のデッドロックの再実行を消すか残すか（§5.1）
-- better-auth が pg で ID を DB に任せるか（§3.2。既定値を付けるのは決定済み。確かめるのは往復）
+- 本番の `PG_POOL_MAX` と、同居先の `max_connections` の配分（§2.1。所有者と決める）
+- 切り替えの日時と段取り（§7。所有者と決める）
+
+### 10.1 移行本体で決めたこと（2026-12-04）
+
+- デッドロックの再実行（`isDeadlock`）は消した（§5.1）
+- better-auth は ID を JS 側で振る。DB の既定値は保険として残す（§3.2）
+- DATABASE とロールの用意は TS のエントリ `provision` にし、dev・テスト・本番で同じコードを通す（§2.1）
+- テストは本番と同じ provision・migrator で用意し、server ロールで動かす（§8.2）
+- dev の env の雛形 `server-ts/.env.development.example` を足した（[07](./07-api.md) §5 で課題になっていた）
+- ⚠ seed（`addTestData.ts`）はトランザクションの中で `db` を使っていた。プールの上限が 1 の接続では、トランザクションが接続を握ったまま
+  中の `db.insert` が空きを待ち続けて止まった（MySQL の頃は単一の接続で、同じ接続の上で流れていた）。`tx` を使うように直した。
+  **トランザクションの中では必ず `tx` を使う**

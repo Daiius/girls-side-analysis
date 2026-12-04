@@ -4,7 +4,8 @@ import {
   eq, ne, exists, and, max, count, desc, asc,
   lte, lt, gte
 } from 'drizzle-orm';
-import { alias } from 'drizzle-orm/mysql-core';
+import { alias } from 'drizzle-orm/pg-core';
+import { LockPurpose, lockForWrite } from './locks';
 
 import type { Vote, DataSet } from '../types';
 
@@ -143,10 +144,14 @@ export const insertVotesIfUpdated = async ({
     if (!isSame) {
       // 以前と投票内容が異なるのでDB更新。
       // Votes（履歴ログ）と LatestVotes（現在状態）を 1 トランザクションで更新する。
-      // per-user の DELETE + INSERT は行ロックで自然に直列化されるため GET_LOCK 不要。
+      // 同じユーザの投票が同時に走ると、Postgres（READ COMMITTED・gap lock 無し）では
+      // 両方が DELETE を通り抜けて INSERT が PK 違反になる。ユーザ単位の advisory lock で
+      // 直列化する（prd/10-postgres.md §5.1。MySQL の頃は InnoDB のロックに頼っていた）。
       const votedDate =
         DateTime.now().setZone('Asia/Tokyo').toISODate()!;
       await db.transaction(async (tx) => {
+        await lockForWrite(tx, LockPurpose.userWrite, twitterID);
+
         // Votes: 当日分を置き換え（同日再投票に対応）
         await tx.delete(votes).where(
           and(

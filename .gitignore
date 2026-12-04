@@ -16,6 +16,5 @@
 *.sql.gz
 *.sql
 !server-ts/drizzle/**/*.sql
-!server-ts/migrations/*.sql
 
 *.override.yaml

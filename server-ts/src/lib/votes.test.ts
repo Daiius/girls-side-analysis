@@ -12,7 +12,7 @@ import {
   insertVotesIfUpdated,
 } from './votes'
 
-// ⚠️ これは単体テストではなく実 MySQL に対する統合テストである（prd/05-analysis.md §7）。
+// ⚠️ これは単体テストではなく実 Postgres に対する統合テストである（prd/05-analysis.md §7）。
 // 正しさが SQL（self-join / ORDER BY / トランザクション）に宿っているため、
 // DB をモックすると「自分が組み立てたクエリを書き写した」ことしか確認できない。
 //
@@ -47,10 +47,10 @@ describe('共起ランキングの並び順は決定的である（prd/05-analys
 
   // ⚠️ 同票の 2 人は「公式順と名前順が食い違う」組を選ぶこと。
   //   天之橋一鶴 … series 1, sort 8   → 公式順では先
-  //   佐伯瑛     … series 2, sort 1   → 名前（MySQL の照合順序・JS の文字コード順）では先
-  // ORDER BY のタイブレークを外すと MySQL は概ね GROUP BY / PK の順（＝名前順）で返すため、
+  //   佐伯瑛     … series 2, sort 1   → 名前（コードポイント順 = JS の文字列比較の順）では先
+  // ORDER BY のタイブレークを外すと DB は概ね GROUP BY / PK の順（＝名前順）で返すため、
   // 公式順と名前順が一致する組（例: 三原色 と 白羽大地）を使うと、
-  // **タイブレークを削除してもテストが通ってしまう**（実際に変異を当てて確認した）。
+  // **タイブレークを削除してもテストが通ってしまう**（MySQL でも Postgres でも変異を当てて確認した）。
   const tieFirst = '天之橋一鶴'   // 公式順で先
   const tieSecond = '佐伯瑛'      // 名前順で先
 
@@ -73,6 +73,10 @@ describe('共起ランキングの並び順は決定的である（prd/05-analys
 
   it('自分の投票一覧は level 昇順、同 level なら公式順で並ぶ', async () => {
     // 同 level の 2 人を、名前順（= タイブレークを外したときに出てくる順）とは逆に並ぶよう置く。
+    // ⚠️ Postgres では、このテストは**タイブレーク（series, sort）を外しても通る**（2026-12-04 に変異で確認）。
+    // 結合の出力が characters の物理的な並び（seed が公式順に入れた順）に従い、同 level の行が
+    // たまたま公式順で出てくるため。テストの側からは崩せないので、ここは仕様の記述として残し、
+    // 決定性の検出は上の「同票のキャラ」のテストに頼る（prd/05 §7.1）。
     await db.insert(latestVotes).values([
       { twitterID: 'detTestUser1', votedDate: '2025-03-01', characterName: tieSecond, level: 1 },
       { twitterID: 'detTestUser1', votedDate: '2025-03-01', characterName: tieFirst, level: 1 },
@@ -200,7 +204,7 @@ describe('時系列データの合成（prd/05-analysis.md §3）', () => {
   })
 
   const arrange = async () => {
-    // ⚠️ Date だけを差し替える。mysql2 が内部で使うタイマーまで止めると
+    // ⚠️ Date だけを差し替える。DB のドライバが内部で使うタイマーまで止めると
     // この後のクエリが返ってこなくなる。
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2025-06-30T12:00:00+09:00'))

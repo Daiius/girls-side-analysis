@@ -1,27 +1,24 @@
 import { defineConfig } from 'drizzle-kit'
 
 /**
- * drizzle-kit のバージョン管理マイグレーション設定。
+ * drizzle-kit のバージョン管理マイグレーション設定（Postgres。prd/10-postgres.md）。
  *
- * - `db:generate` … schema.ts の差分から drizzle/NNNN_*.sql を生成
- * - `db:migrate`  … 未適用の drizzle/*.sql を順に適用（本番は管理ユーザで）
- * - `db:baseline` … 既存 DB を 0000 で「適用済み」登録する一回限りの初期化
+ * - `db:generate` … schema.ts の差分から drizzle/ に世代のフォルダを生成（オフラインで動く）
+ * - `db:migrate`  … 未適用の世代の migration.sql を順に適用（管理ロールで。migrate.ts）
+ * - `db:push`     … スキーマの強制同期。履歴を残さないので dev の使い捨て DB 専用（本番では使わない）
  *
- * 従来の `drizzle-kit push`（スキーマ強制同期）は履歴を残さないため
- * dev / CI の使い捨て DB 専用として `db:push` に残す（本番では使わない）。
- *
- * dbCredentials は `db:migrate` 等の tsx スクリプトが src/db 経由で参照するため
- * ここでは pull / studio 等 CLI から使う場合の保険。generate はオフラインで動く。
+ * push・studio など DB に繋ぐ CLI は管理ロールで繋ぐ（DDL を流すため）。
  */
 export default defineConfig({
-  dialect: 'mysql',
+  dialect: 'postgresql',
   schema: './src/db/schema.ts',
   out: './drizzle',
   dbCredentials: {
-    host: process.env.DB_HOST ?? '127.0.0.1',
-    port: 3306,
-    user: process.env.MYSQL_USER,
-    password: process.env.MYSQL_PASSWORD,
-    database: process.env.MYSQL_DATABASE ?? '',
+    host: process.env.PG_HOST ?? '127.0.0.1',
+    port: process.env.PG_PORT ? Number(process.env.PG_PORT) : 5432,
+    user: process.env.PG_ADMIN_USER,
+    password: process.env.PG_ADMIN_PASSWORD,
+    database: process.env.PG_DATABASE ?? '',
+    ssl: false,
   },
 })

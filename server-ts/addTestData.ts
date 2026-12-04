@@ -8,21 +8,16 @@ import {
 
 import { charactersMaster } from './charactersMaster';
 
-import { drizzle } from 'drizzle-orm/mysql2';
-import { createConnection } from 'mysql2/promise';
+import pg from 'pg';
 import { DateTime } from 'luxon';
 
+import { connectionConfig, createDb } from './src/db/connection';
 import { aggregateOshiCountForDate } from './src/lib/aggregate';
 
-const client = await createConnection({
-  host: process.env.DB_HOST,
-  user: process.env.MYSQL_USER,
-  password: process.env.MYSQL_PASSWORD,
-  database: process.env.MYSQL_DATABASE,
-});
+// server ロール（DML のみ）で繋ぐ。seed は DML しか流さない（prd/10-postgres.md §2）。
+const client = new pg.Pool({ ...connectionConfig('server'), max: 1 });
 
-
-const db = drizzle({ client });
+const db = createDb(client);
 
 
 // 永続 DB 向けの冪等化: 既にデータがあれば二重投入を避けてスキップする
@@ -35,7 +30,7 @@ if (existingCount > 0) {
 
 
 // キャラマスタ（name / series / sort / reading）は charactersMaster.ts に集約。
-// 既存 DB への reading 後付けは drizzle マイグレーション（*_backfill_readings）が担当。
+// 本番のマスタは seed ではなく、MySQL からのデータ移行で運んだ（prd/10-postgres.md §6）。
 await db.insert(characters).values(charactersMaster);
 
 // プレイ状態の選択肢を生成
@@ -46,11 +41,11 @@ await db.insert(userStatesMaster).values([
 ]);
 
 // ID毎にプレイ状態を記録
-await db.transaction(async (_tx) =>{
+await db.transaction(async (tx) => {
   // GS4を初プレイしたtestIDさん
   const twitterID = 'testID';
   const recordedDate = '2023-09-21';
-  await db.insert(userStates).values([
+  await tx.insert(userStates).values([
     { twitterID, recordedDate, series: 1, status: '未プレイ' },
     { twitterID, recordedDate, series: 2, status: '未プレイ' },
     { twitterID, recordedDate, series: 3, status: '未プレイ' },
@@ -58,11 +53,11 @@ await db.transaction(async (_tx) =>{
   ]);
 });
 
-await db.transaction(async (_tx) => {
+await db.transaction(async (tx) => {
   // 年が変わるまでに一通りプレイした記録を追加
   const twitterID = 'testID';
   const recordedDate = '2024-01-01';
-  await db.insert(userStates).values([
+  await tx.insert(userStates).values([
     { twitterID, recordedDate, series: 1, status: 'プレイ済み' },
     { twitterID, recordedDate, series: 2, status: 'プレイ済み' },
     { twitterID, recordedDate, series: 3, status: 'プレイ済み' },
@@ -70,11 +65,11 @@ await db.transaction(async (_tx) => {
   ]);
 });
 
-await db.transaction(async (_tx) => {
+await db.transaction(async (tx) => {
   // 以前から格ヤノ推しの人のプレイ記録
   const twitterID = process.env.TEST_TWITTER_ID ?? 'testID2';
   const recordedDate = '2023-05-31';
-  await db.insert(userStates).values([
+  await tx.insert(userStates).values([
     { twitterID, recordedDate, series: 1, status: '実況視聴' },
     { twitterID, recordedDate, series: 2, status: 'プレイ済み' },
     { twitterID, recordedDate, series: 3, status: '実況視聴' },

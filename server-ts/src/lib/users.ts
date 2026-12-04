@@ -1,20 +1,16 @@
 import { db } from '../db';
+import type { Executor } from '../db/connection';
 import { userStates, userStatesMaster } from '../db/schema';
 import { eq, max, and, asc, sql } from 'drizzle-orm';
-import { alias } from 'drizzle-orm/mysql-core';
+import { alias } from 'drizzle-orm/pg-core';
 import { DateTime } from 'luxon';
-//import { revalidatePath } from 'next/cache';
-
-/**
- * db 本体とトランザクションのどちらでも同じクエリを流せるようにするための型。
- */
-type Executor = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
+import { LockPurpose, lockForWrite } from './locks';
 
 /**
  * 最新のユーザ状況データを取得します
  *
  * 補完のための read-modify-write（insertUserStatesIfUpdated）から呼ぶときは、
- * ロックを共有するために同じトランザクションを executor として渡すこと。
+ * ロックの後で読むために同じトランザクションを executor として渡すこと。
  */
 export const getLatestUserState = async (
   twitterID: string,
@@ -67,79 +63,19 @@ export const insertUserStatesIfUpdated = async ({
   // 申告が空なら記録するものが無い。
   if (data.length === 0) return;
 
-  // ⚠️ 初回申告（行が 1 つも無い）では FOR UPDATE がデッドロックしうる（下記）。
-  // その場合 InnoDB は片方を rollback 済みにして返すので、そのまま流し直せばよい。
-  // 2 回目には勝った側の行が commit されており、FOR UPDATE が gap ではなく
-  // 実レコードを掴む＝以降は素直に直列化されるため、3 回も試せば十分。
-  for (let attempt = 1; ; attempt++) {
-    try {
-      await writeUserStates({ twitterID, data });
-      return;
-    } catch (e) {
-      if (attempt >= 3 || !isDeadlock(e)) throw e;
-    }
-  }
-};
-
-/**
- * `cause` を辿る深さの上限。`cause` が自分自身や祖先を指していても止まるようにするため
- * （drizzle は 1 段しか包まないので、実運用でここに届くことはない）。
- */
-const MAX_CAUSE_DEPTH = 8;
-
-/**
- * InnoDB のデッドロック。検出時点でそのトランザクションは rollback 済みなので、
- * 呼び出し側は安全に再実行できる。
- *
- * ⚠️ **`cause` チェーンを辿ること**。drizzle はドライバの例外を `DrizzleQueryError`
- * で包んで投げる（`mysql-core/session.ts`）ので、最上位に `code` は載っていない。
- * 実測した形は
- *   DrizzleQueryError { query, params, cause }
- *     └─ cause: Error { code: 'ER_LOCK_DEADLOCK', errno: 1213, sqlState: '40001' }
- * で、最上位だけを見ると必ず false になり、上の再実行ループが 1 回目で throw する
- * （＝リトライが丸ごと死ぬ）。prd/04-voting.md §3.1。
- */
-const isDeadlock = (e: unknown): boolean => {
-  let cause: unknown = e;
-  for (let depth = 0; cause != null && depth < MAX_CAUSE_DEPTH; depth++) {
-    if (
-      typeof cause === 'object'
-      && 'code' in cause
-      && (cause as { code?: unknown }).code === 'ER_LOCK_DEADLOCK'
-    ) return true;
-    cause = (cause as { cause?: unknown }).cause;
-  }
-  return false;
-};
-
-/**
- * insertUserStatesIfUpdated の本体（1 トランザクション）。
- */
-const writeUserStates = async ({
-  twitterID,
-  data,
-}: {
-  twitterID: string;
-  data: { series: number; state: string; }[];
-}) => {
   // ⚠️ 補完（下記）があるため、この処理は read-modify-write である。
-  // Votes は受信データだけで書けるので「per-user の行ロックで自然に直列化される」
-  // （prd/04-voting.md §2.2）が、こちらは読んだ値を書き戻すのでそれでは足りない。
+  // Votes は受信データだけで書けるが、こちらは読んだ値を書き戻す。
   // 同じユーザから別々の series が並行して申告されると、後に書く側が
   // 「読んだ時点の古い値」で相手の変更を潰す（lost update）。
-  // ユーザの行をまとめて FOR UPDATE で押さえ、read-modify-write を直列化する。
+  // ユーザ単位の advisory lock で read-modify-write を直列化する（prd/10-postgres.md §5.1）。
+  //
+  // MySQL の頃は SELECT ... FOR UPDATE で押さえていたが、行が無いと gap lock しか掴めず、
+  // 初回の同時申告がデッドロックしたので再実行のループを持っていた（prd/04 §3.1）。
+  // advisory lock は行の有無に関係なく効き、1 つしか取らないのでデッドロックしない。
   await db.transaction(async (tx) => {
-    // ⚠️ これで直列化できるのは**行が既にある**ときだけ。行が 1 つも無いと
-    // 掴めるのは gap lock で、gap lock 同士は競合しないため両者が通り抜け、
-    // INSERT への昇格でデッドロックする（2 接続で実測。ER_LOCK_DEADLOCK）。
-    // ただし補完元が無い＝各自の series しか書かないので、
-    // **初回申告に lost update は起こりえない**。デッドロックだけを
-    // 呼び出し側の再実行で吸収すれば足りる。
-    await tx.select({ series: userStates.series })
-      .from(userStates)
-      .where(eq(userStates.twitterID, twitterID))
-      .for('update');
+    await lockForWrite(tx, LockPurpose.userWrite, twitterID);
 
+    // ロックの後で読む。READ COMMITTED なので、先に書いた側のコミット済みの行が見える。
     const latestData = await getLatestUserState(twitterID, tx);
 
     // 送られてきた series のうち 1 つでも「最新と違う」または「一度も申告が無い」なら書く。
@@ -170,9 +106,9 @@ const writeUserStates = async ({
           .sort(([a], [b]) => a - b)
           .map(([series, status]) => ({ twitterID, recordedDate, series, status })),
       )
-      .onDuplicateKeyUpdate({
-        set: { status: sql`values(${userStates.status})` },
+      .onConflictDoUpdate({
+        target: [userStates.twitterID, userStates.recordedDate, userStates.series],
+        set: { status: sql`excluded.status` },
       });
   });
 };
-

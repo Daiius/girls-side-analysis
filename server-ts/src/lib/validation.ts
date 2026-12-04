@@ -24,7 +24,7 @@ export const votesInputSchema = z
   .array(
     z.object({
       characterName: z.string(),
-      // Votes.level / LatestVotes.level は tinyint unsigned
+      // votes.level / latest_votes.level は smallint + CHECK (>= 0)。上限は MySQL の頃（tinyint unsigned）のまま保つ
       level: z.number().int().min(0).max(255),
     }),
   )
@@ -48,7 +48,8 @@ export const votesInputSchema = z
  */
 export const userStatesInputSchema = z.array(
   z.object({
-    // UserStates.series は tinyint unsigned
+    // user_states.series は smallint。範囲は MySQL の頃（tinyint unsigned）のまま保つ。
+    // 0 は CHECK に当たるが、その前にマスタ照合（findUnknownSeries）で 400 になる
     series: z.number().int().min(0).max(255),
     state: z.string(),
   }),

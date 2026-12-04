@@ -48,7 +48,7 @@
 |---|---|---|
 | ~~F~~ | ~~`server-ts/src/lib/votes.ts` の `'use server'`~~ | ✅ **2026-08-05 完了**（C・D と同じ PR）。Hono では無意味だが、`next/` 側の同名ファイルでは**禁忌**（[04](./04-voting.md) §5）なので削除した |
 | ~~G~~ | ~~seed の `level` が 1 始まり~~ | ✅ **2026-08-04 完了**（E と同じ PR）。`addTestData.ts` を UI と同じ 0 始まりに揃えた |
-| H | `UserStates.twitter_id` だけ varchar(20) | varchar(32) に揃える。**Postgres への移行で作り直す 0000 で一緒に直す**（[10](./10-postgres.md) §3.4。2026-12-04） |
+| ~~H~~ | ~~`UserStates.twitter_id` だけ varchar(20)~~ | ✅ Postgres への移行で作り直した 0000 で varchar(32) にそろえた（[10](./10-postgres.md) §3.4） |
 | I | `/[charaName]` の `dynamic = 'force-static'` | 指定しないと dynamic rendering に落ちる原因を特定し、コメントを推測から確定事実にする |
 
 ### 2.4 やらないと決めたこと
@@ -86,6 +86,7 @@
   `server-ts` の vitest を直接動かす。**compose ファイルは増やさない**。
   `test/globalSetup.ts` は**無改造**で通った（root で `<DB>_test` を作る構造がそのまま活きた）。
   エラーメッセージだけローカル / CI の両方を指すよう直した。ルートの `pnpm test`（compose 経由）は残す。
+  - 📌 2026-12 の Postgres への移行で `services: postgres:18-alpine` に置き換え、`globalSetup` も本番と同じ provision・migrator を通す形に変えた（[02](./02-architecture.md) §6.2）。
 
 **テストの作り替え** — ✅ **2026-08-04 実施**。結果と、実施して分かったことは
 [05](./05-analysis.md) §7.1 が正典。以下は着手前の計画（履歴として残す）。
@@ -104,13 +105,13 @@
   4. **`getTimelineData`** — 今日 = `LatestVotes` / 過去 = `DailyOshiCount` の合成、30 日窓の境界、ゼロ埋め。
 - **arrange はテスト内で組む**（seed 非依存）。各テストが専用 `twitterID` で投票を作り、集計して assert し、後始末する。
   期待値の根拠がテストの中で読み切れる形にする。`addTestData.ts` は**開発用 seed としてのみ**残す。
-- これらは **実 MySQL に対する統合テスト**である。PRD でもそう呼ぶ。
-  正しさが SQL（self-join / CTE / `ON DUPLICATE KEY UPDATE`）に宿っている以上、DB をモックしても何も守れない。
+- これらは **実 DB に対する統合テスト**である（当時は MySQL、2026-12 から Postgres）。PRD でもそう呼ぶ。
+  正しさが SQL（self-join / CTE / upsert）に宿っている以上、DB をモックしても何も守れない。
   実 DB は **SUT ではなく環境**である。
 
 ### 2.6 Postgres への移行（2026-12-04 決定）
 
-DB を MySQL 8.4 から Postgres 18 へ移す。設計は [10](./10-postgres.md)。
+DB を MySQL 8.4 から Postgres 18 へ移す。設計と進み具合は [10](./10-postgres.md)（§9 の PR の分け方の各項に状態を書く）。
 
 - 本番は所有者の VPS の Postgres（seseraki と同じインスタンス）に、別の DATABASE・別のロールで同居する
 - 表名は小文字の snake_case にし、認証の表 `user` は `users` にする（[10](./10-postgres.md) §3.1）
