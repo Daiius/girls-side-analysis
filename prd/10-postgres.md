@@ -158,7 +158,7 @@
 | `addTestData.ts` | 接続を node-postgres に |
 | 削除 | `drizzle/` の MySQL の 3 世代・`baseline.ts`（`db:baseline`）・`migrations/001_*.sql`（どれも git の履歴に残る） |
 
-### 5.1 同じユーザーの書き込みの直列化
+### 5.1 書き込みの直列化（DELETE + INSERT の置き換え）
 
 今は **InnoDB のロック**に頼っている（[03](./03-data-model.md) §2「`GET_LOCK` を使わない」・[04](./04-voting.md) §3.1）。
 Postgres の既定の分離レベルは **READ COMMITTED**（InnoDB の既定は REPEATABLE READ）で、gap lock も無い。そのままでは振る舞いが変わる:
@@ -167,13 +167,20 @@ Postgres の既定の分離レベルは **READ COMMITTED**（InnoDB の既定は
   Postgres の DELETE は**今ある行**しかロックしないので、両方が DELETE を通り抜けて INSERT で **PK 違反（23505）＝ 500** になりうる
 - **プレイ状態**（`insertUserStatesIfUpdated`）: 行が無いときの `FOR UPDATE` は何も掴まない（gap lock が無い）。
   `ON CONFLICT` があるので PK 違反にはならないが、デッドロックの判定（`ER_LOCK_DEADLOCK`）は Postgres では当たらない（SQLSTATE は `40P01`）
+- **日次の集計**（`aggregateOshiCountForDate`）: 同じ日付の行を DELETE してから INSERT … SELECT する、投票と同じ形。
+  夜間の cron・`POST /admin/aggregate-day`・`db:backfill` が同じ日付で同時に走ると、MySQL では後の側の DELETE が先の側の挿入行まで消して成功した。
+  Postgres では後の側の DELETE が先の側の新しい行を対象にしないので、INSERT が **PK 違反（23505）**で失敗する
+  （rollback されて先の側の結果が残るので安全側には倒れるが、挙動の変化になる）
 
-🔒 **どちらも、トランザクションの先頭で `pg_advisory_xact_lock` を取り、ユーザー単位で直列化する**（キーは `twitter_id` から作る）。
+🔒 **3 つとも、トランザクションの先頭で `pg_advisory_xact_lock` を取って直列化する。**
 
+- 投票とプレイ状態は**ユーザー単位**（キーは `twitter_id` から作る）、集計は**日付単位**（キーは `snapshot_date` から作る）
+- **キー空間を用途で分ける**: 2 引数版（`pg_advisory_xact_lock(int, int)`）の第 1 引数を用途の番号にする。
+  1 引数版に混ぜると、`twitter_id` のハッシュと日付のキーが衝突して無関係に待ち合うことがある。用途の番号はコードの 1 か所に定数で置く
 - トランザクションの終わりで自動的に外れる。行の有無に関係なく効くので、初回の申告でも直列化される
 - これで `users.ts` の `FOR UPDATE` と、デッドロックを最大 3 回まで流し直すループ（`isDeadlock`）は要らなくなる。消すか残すかは移行本体で決める
   （残すなら判定を `40P01` に直し、[04](./04-voting.md) §3.1 の「`cause` を辿る」作法は保つ）
-- ⚠ 直列化は**実 DB を 2 接続で並行に叩くテスト**で確かめる（[04](./04-voting.md) §3.1 のとおり、並行のテストだけでは直っていなくても大半の実行で通る。ロックを外す変異を当てて落ちることを見る）
+- ⚠ 直列化は**実 DB を 2 接続で並行に叩くテスト**で確かめる（集計は、同じ日付で 2 接続から並行に呼んで両方が成功し、行数が 1 回分と一致すること）（[04](./04-voting.md) §3.1 のとおり、並行のテストだけでは直っていなくても大半の実行で通る。ロックを外す変異を当てて落ちることを見る）
 
 ### 5.2 集計の戻り値
 
@@ -268,7 +275,7 @@ VPS の上で MySQL から読み、Postgres へ書く。そのイメージだけ
   **`drizzle-kit push` ではなく `migrate.js` と同じ migrator で 0000 を当てる**（本番に流す SQL そのものを検査するため）
 - 移行で足すテスト:
   - 意味の制約（§4.2）が不正な値を弾くこと
-  - 同じユーザーの同時書き込みが直列化されること（§5.1）
+  - 同じユーザーの同時書き込みと、同じ日付の同時集計が直列化されること（§5.1）
   - データ移行の書き込み・違反の列挙・件数の照合（§6。MySQL 無しに行を注入する）
   - `date` が `'YYYY-MM-DD'` の文字列で往復すること・集計の戻り値が number であること（§3・§5.2）
 - ⚠ [05](./05-analysis.md) §7.1 の「決定性のテストは同票の 2 人の選び方で無力になる」は、Postgres の返す順序で選び直す必要があるかを確かめる
