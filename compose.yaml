@@ -152,6 +152,27 @@ services:
       retries: 6
       start_period: 5s
 
+  # MySQL → Postgres のデータ移行の練習の読み取り元（prd/10-postgres.md §8.1）。MySQL の頃の dev データ（db-data）を読む。
+  # server は使わない。`docker compose --profile mysql up -d database-mysql` で起こす（`pnpm dev` では起動しない）。
+  # ⚠️ 後片付けの PR（§9 の 5）で、volume（db-data）と一緒に外す。
+  database-mysql:
+    image: mysql:8.4
+    container_name: girls-side-analysis-database-mysql
+    profiles: [mysql]
+    env_file:
+      - ./server-ts/.env.development
+    volumes:
+      - db-data:/var/lib/mysql
+    environment:
+      # MySQL の頃と同じ。TIMESTAMP がセッションの時刻帯で文字列になる罠（§6.3）を練習でも踏める形にしておく
+      TZ: 'Asia/Tokyo'
+    healthcheck:
+      test: mysql -u $$MYSQL_USER -p$$MYSQL_PASSWORD $$MYSQL_DATABASE -e "select 1;"
+      interval: 5s
+      timeout: 30s
+      retries: 6
+      start_period: 5s
+
 volumes:
   pg-data:
   # MySQL の頃の dev データ。データ移行の練習（prd/10 §6）で読み取り元に使うまで残す
