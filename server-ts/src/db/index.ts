@@ -15,6 +15,15 @@ export const client = new pg.Pool({
   max: process.env.PG_POOL_MAX ? Number(process.env.PG_POOL_MAX) : 5,
 })
 
+// 🔒 アイドルの接続が DB 側で切られたとき（Postgres の再起動・`pg_terminate_backend`・ネットワーク断）、
+// Pool は 'error' を emit する。リスナーが無いと未処理の例外で**プロセスごと落ちる**（停止の手順も通らない）。
+// Pool は壊れた接続を自分で捨て、次のクエリで張り直すので、ここではログを出すだけにする。
+// 同居先の Postgres は別プロジェクトの保守でも再起動しうる（prd/10-postgres.md §2.1）。
+// 2026-12-04 に dev で `pg_terminate_backend` を当て、リスナーが無いと落ちることを確かめた。
+client.on('error', (error) => {
+  console.error('pg pool: idle client error (the connection is discarded and re-created on demand):', error)
+})
+
 const db = createDb(client)
 
 export { db }
