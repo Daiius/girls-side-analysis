@@ -15,8 +15,8 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
     pnpm install --frozen-lockfile --filter @daiius/girls-side-analysis-server-ts
 
 COPY server-ts/src/ ./server-ts/src/
-# migrate.ts / provision.ts / migrate-from-mysql.ts は dist/ に別エントリとしてバンドルされる（esbuild.config.ts）
-COPY server-ts/migrate.ts server-ts/provision.ts server-ts/migrate-from-mysql.ts ./server-ts/
+# migrate.ts / provision.ts は dist/ に別エントリとしてバンドルされる（esbuild.config.ts）
+COPY server-ts/migrate.ts server-ts/provision.ts ./server-ts/
 
 RUN pnpm --filter @daiius/girls-side-analysis-server-ts build
 
@@ -45,13 +45,6 @@ COPY --from=build /workdir/server-ts/dist/migrate.js /app/migrate.js
 #   docker run --rm --network <DB に届く network> --env-file <superuser 用の env> <image> provision.js [--check]
 # ⚠️ superuser の資格情報は、この使い捨ての実行にだけ渡す。常駐の server の env には置かない。
 COPY --from=build /workdir/server-ts/dist/provision.js /app/provision.js
-
-# MySQL → Postgres のデータ移行（prd/10-postgres.md §6・§7）。**一度きり**。既定は dry-run（最後に ROLLBACK）。
-#   docker run --rm --network <両方の DB に届く network> --env-file <env> <image> migrate-from-mysql.js
-#   docker run --rm --network … --env-file <env> -e MIGRATE_APPLY=1 <image> migrate-from-mysql.js
-# env は PG_*（管理ロール）と MYSQL_HOST / MYSQL_USER / MYSQL_PASSWORD / MYSQL_DATABASE。
-# ⚠️ 後片付けの PR（§9 の 5）で外す。
-COPY --from=build /workdir/server-ts/dist/migrate-from-mysql.js /app/migrate-from-mysql.js
 
 # 生成済みの SQL。⚠️ **バンドルには含まれない**（migrator が実行時に fs で読むため）。
 # migrator は migration.sql の無いフォルダを黙って読み飛ばすので、
