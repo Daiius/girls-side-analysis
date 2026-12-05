@@ -1,7 +1,7 @@
 # 10. Postgres への移行
 
 本章は、DB を MySQL 8.4 から **Postgres 18** へ移す設計を定める。
-**状態**（2026-12-05）: ✅ **本番を Postgres に切り替えた**（#121・#122。記録は §7.4）。残りは後片付け（§9 の 5。切り替えの 1 週間後）。
+**状態**（2026-12-06）: ✅ **本番を Postgres に切り替えた**（#121・#122。記録は §7.4）。リポジトリの後片付けも済んだ（§9 の 5）。本番の VPS の片付けは、所有者が後で決める。
 ほかの章（[02](./02-architecture.md)・[03](./03-data-model.md) など）は移行後の現状を書いている。
 
 所有者の別のプロジェクト（seseraki）で、同じ構成（drizzle-orm 1.0.0-rc.3・better-auth・node-postgres・Postgres 18）を一度移している。
@@ -206,7 +206,7 @@ Postgres の既定の分離レベルは **READ COMMITTED**（InnoDB の既定は
 ### 6.1 方式
 
 🔒 **自前の TS スクリプトを本番イメージに同梱するエントリ**（`/app/migrate-from-mysql.js`）にする（seseraki と同じ）。
-VPS の上で MySQL から読み、Postgres へ書く。そのイメージだけ MySQL のドライバを一時的に持つ（§9 の後片付けで外す）。
+VPS の上で MySQL から読み、Postgres へ書く。そのイメージだけ MySQL のドライバを一時的に持つ（§9 の後片付けで外した）。
 
 - 汎用の移行ツール（pgloader）は使わない。日時の解釈を自分のコードで握るためと、件数の照合・制約の検査を同じ工程に入れるため
 - 🔒 **MySQL には書かない。** 読み取りは `START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY`（全表を同じ時点で読む）
@@ -246,15 +246,10 @@ VPS の上で MySQL から読み、Postgres へ書く。そのイメージだけ
 
 ### 6.5 実装と練習（2026-12-04）
 
-- 実装: エントリは `server-ts/migrate-from-mysql.ts`（本番イメージでは `/app/migrate-from-mysql.js`）。
-  本体は `server-ts/src/mysql-migration/`（`plan.ts` 何をどの順に・`convert.ts` 値の変換・`mysql-source.ts` 読み取り・`write.ts` 書き込みと検査）。
-  列と型は Postgres の schema から導き、MySQL の表名だけを `plan.ts` に持つ。schema の表がどれも「移す」か「移さない」に入っていることをテストで確かめる
-- テスト: `convert.test.ts`（変換）と `write.test.ts`（実 Postgres。行を注入し、管理ロールのトランザクションの中で流して ROLLBACK する）
-- dev の練習の手順（旧 MySQL は profile `mysql` の `database-mysql`。MySQL の頃の volume `db-data` を読む）:
-  1. `docker compose --profile mysql up -d database-mysql`
-  2. 練習用の空の DATABASE を用意する: `docker compose exec -e PG_DATABASE=gsa_rehearsal server pnpm db:provision`、続けて同じ `-e` で `pnpm db:migrate`
-  3. `docker compose exec -e PG_DATABASE=gsa_rehearsal -e MYSQL_HOST=database-mysql server pnpm db:migrate-from-mysql`（dry-run）。`-e MIGRATE_APPLY=1` で COMMIT
-- ✅ 練習の結果（dev のデータ。9 表・計 267 行。`session` は全行が期限切れで 0 行）:
+- 実装は #122（エントリ `server-ts/migrate-from-mysql.ts` と `server-ts/src/mysql-migration/`）。列と型は Postgres の schema から導き、MySQL の表名だけを持った。
+  書き込み・違反の列挙・件数の照合は、MySQL 無しに行を注入する実 DB テストで確かめた。
+  ⚠ **後片付け（§9 の 5）で、エントリ・テスト・MySQL のドライバ・dev の旧 MySQL（`database-mysql` と volume `db-data`）をすべて外した。** 同じ移行をもう一度するときは #122 の版から読む
+- ✅ dev での練習の結果（9 表・計 267 行。`session` は全行が期限切れで 0 行）:
   - dry-run・apply とも違反 0 件・件数一致。2 回目は「空ではない」で何も書かずに止まった
   - 認証の表の日時が MySQL（セッションを UTC に固定して読んだ値）とミリ秒まで一致した（9 時間のずれが無い）
   - 移した `daily_oshi_count`（MySQL が集計した 39 日分）を Postgres の集計の SQL で全日付について再計算し、行が完全に一致した
@@ -316,15 +311,16 @@ VPS の上で MySQL から読み、Postgres へ書く。そのイメージだけ
   5. 固定を外し、新しいイメージで起動した
 - 確認: `GET /version` が #121 のマージコミットを返した。API（キャラ一覧・共起・推移・プレイ状態の選択肢）が Postgres のデータを返した。
   所有者が画面でログインと投票を確かめ、`session` と `votes` に行が書かれた。server は server ロールで繋いでいる
-- 残り: 夜間の集計が翌日に `daily_oshi_count` へ書かれることを確かめる。1 週間ほど様子を見て後片付け（§9 の 5）。MySQL の DB を消すのは後片付けのとき
+- ✅ 翌日（2026-12-06）: 0 時過ぎの夜間の集計が、12-05 分を `daily_oshi_count` に前日までと同じ行数で書いた。ログにエラーは無い
+- 残り: 本番の VPS の片付け（§9 の 5）。所有者が後で決める
 
 ## 8. dev とテスト
 
 ### 8.1 dev
 
 - compose の `database` を Postgres 18（`postgres:18-alpine`・volume `pg-data`）にした。初回は `pnpm db:provision` → `pnpm db:migrate` → `pnpm db:seed`（§2.1）
-- MySQL の頃の volume（`db-data`）は消さずに残してある。データ移行の練習（§9 の 3）の間だけ、旧 MySQL を `database-mysql`（その volume・server は使わない・profile `mysql` なので `pnpm dev` では起動しない）として並べた（§6.5）。後片付け（§9 の 5）で外す
-- dev のデータは**本番と同じ移行スクリプト**で dev の MySQL から移す（本番の練習を兼ねる）
+- データ移行の練習（§6.5）の間は、MySQL の頃の dev データ（volume `db-data`）を旧 MySQL（`database-mysql`）として並べていた。後片付け（§9 の 5）で compose から外した。
+  手元に残った volume は `docker volume rm girls-side-analysis_db-data` で消せる
 - DB をホストに publish しない、という今の方針（[02](./02-architecture.md) §4）は Postgres でも保つ
 
 ### 8.2 テスト
@@ -337,7 +333,6 @@ VPS の上で MySQL から読み、Postgres へ書く。そのイメージだけ
   - 意味の制約（§4.2）が不正な値を弾くこと（SQLSTATE 23514）
   - 同じユーザーの同時書き込みと、同じ日付の同時集計が直列化されること（§5.1）
   - `date` が `'YYYY-MM-DD'` の文字列で往復すること・集計の戻り値が number であること（§3・§5.2）
-- データ移行の書き込み・違反の列挙・件数の照合（§6。MySQL 無しに行を注入する）: `src/mysql-migration/write.test.ts`・`convert.test.ts`（✅ 2026-12-04。§6.5）
 - ✅ [05](./05-analysis.md) §7.1 の決定性のテスト（2026-12-04 に変異で確認）: 共起ランキングの同票のテストは、Postgres でもタイブレークを外すと落ちる。
   ⚠ 「自分の投票一覧（同じ level の並び）」のテストは、Postgres ではタイブレークを外しても通る（結合の出力が `characters` の物理的な並び＝公式順に従うため）。
   テストの側から崩せないので、限界として [05](./05-analysis.md) §7.1 とテストのコメントに書いた
@@ -348,7 +343,10 @@ VPS の上で MySQL から読み、Postgres へ書く。そのイメージだけ
 2. **移行本体**: schema・クエリ・直列化・dev の compose・CI・テスト・0000・不要になったスクリプトの削除。**切り替えまでマージしない**（§7）— ✅ #121（2026-12-05 マージ）
 3. **データ移行エントリ**（§6）。2 の上に積む。dev で練習する。**切り替えまでマージしない** — ✅ #122（2026-12-05 マージ）
 4. 本番の切り替え（§7。PR ではなく作業）。ここで 2 と 3 をマージする — ✅ 2026-12-05（§7.4）
-5. **後片付け**（切り替えの 1 週間後）: 移行エントリ（`src/mysql-migration/` とそのテスト、build-push の `paths` の行を含む）と MySQL のドライバ・dev の `database-mysql`・本番の env の `MYSQL_*` を外す。§6.5・§8.2 のテストの記述も外す。
+5. **後片付け**: 移行エントリ（`src/mysql-migration/` とそのテスト、build-push の `paths` の行を含む）と MySQL のドライバ・dev の `database-mysql`・本番の env の `MYSQL_*` を外す。§6.5・§8.2 のテストの記述も外す。
+   - ✅ リポジトリ側（2026-12-06。夜間の集計とログイン・投票に問題が無いのを見て、1 週間を待たずに行った）
+   - 本番の VPS 側（所有者が後で決める）: 常駐の server の env の `MYSQL_*`・`DB_HOST`、管理ロールの env の `MYSQL_*`、旧 MySQL の DB（ダンプは残す）、切り戻し用のイメージのタグ。
+     MySQL のサーバーは同居するほかのプロジェクトも使っているので、それらの移行が終わってから止める予定
    ほかの章（[02](./02-architecture.md)・[03](./03-data-model.md)・[04](./04-voting.md)・[05](./05-analysis.md)・[07](./07-api.md)）の MySQL の記述は 2 で書き換える
 
 - `server-rs/` は凍結（[02](./02-architecture.md) §7）。MySQL 版のまま触らず、Postgres には追随しない（[02](./02-architecture.md) §7 に書いた）
