@@ -33,3 +33,9 @@ minimumReleaseAgeExclude:
   - '@next/swc-linux-x64-musl@16.5.2'
   - '@next/swc-win32-arm64-msvc@16.5.2'
   - '@next/swc-win32-x64-msvc@16.5.2'
+
+# Dependabot #84（GHSA-2mw9-3rwf-qwcg, tedious <= 20.4.0）のための上書き。
+# 20 系（@types/mssql 経由）だけを直った版へ上げる。18 系（mssql@11 経由）は直った版が 20.4.1 しか無く、
+# メジャー更新になるので対象外。@types/mssql の解決先が 20.4.1 以上になったら外す。
+overrides:
+  'tedious@>=20.0.0 <20.4.1': 20.4.1
