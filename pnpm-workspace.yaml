@@ -4,7 +4,7 @@ packages:
 # next / server-ts で共通利用する依存はここでバージョンを一元管理する。
 # 各 package.json では "catalog:" と記述して参照する。
 catalog:
-  better-auth: ^1.7.7
+  better-auth: ^1.7.16
   luxon: ^3.7.2
   '@types/luxon': ^3.7.6
   '@types/node': ^24.12.4
